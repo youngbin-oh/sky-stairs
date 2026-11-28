@@ -1032,7 +1032,7 @@ body {
       if (mode === 'online' && Math.ceil(roundLeft) !== online.leftSent) { online.leftSent = Math.ceil(roundLeft); setP({ left: online.leftSent }); }
       if (roundLeft <= 0) endRound();
     }
-    for (const p of players) { update(p, dt); draw(p); }
+    for (const p of players) { update(p, dt); draw(p, dt); }
     requestAnimationFrame(frame);
   }
   document.addEventListener('visibilitychange', () => {
@@ -1087,7 +1087,7 @@ body {
     p.gaugeEl.classList.toggle('low', p.gauge < 0.3);
   }
 
-  function draw(p) {
+  function draw(p, dt) {
     const { ctx, W, H } = p;
     if (!W || !H) return;
     const alt = Math.max(0, -p.camY / SH);
@@ -1147,6 +1147,7 @@ body {
       }
       if (items[i] && !p.picked.has(i)) drawItem(ctx, items[i], x + SW / 2, y - 16 + Math.sin(time * 4 + i) * 3);
     }
+    drawGhosts(p, ox, oy, dt);   // other climbers, faint, behind my own
     const cx = ox + p.px, cy = oy + p.py - Math.sin(p.hop * Math.PI) * 10;
     climber(p, cx, cy);
     if (p.shield) {
@@ -1183,6 +1184,52 @@ body {
         ctx.font = '14px Jua, sans-serif'; ctx.lineWidth = 4; ctx.fillStyle = p.shield ? ITEMS.shield.color : '#fff7ec';
         ctx.strokeText(hint, cx, cy - 96 - frac * 6); ctx.fillText(hint, cx, cy - 96 - frac * 6);
       }
+      ctx.restore();
+    }
+  }
+
+  // everyone climbs the same course, so another player's floor number alone places them on my screen
+  function ghostsFor(p) {
+    const out = [];
+    if (mode === 'online') {
+      if (p !== online.me) return out;
+      for (const q of online.peers) {
+        const pr = q.presence || {};
+        if (q.sameTab || pr.rd !== online.round || !['play', 'end', 'out'].includes(pr.st)) continue;
+        out.push({ key: q.peer, idx: Math.min(Math.max(0, pr.idx | 0), 20000), color: ONLINE_COLORS[(pr.c | 0) % 8], name: cleanName(pr.n), out: pr.st === 'out' });
+      }
+    } else {
+      for (const q of players) {
+        if (q !== p) out.push({ key: q.slot.name, idx: q.idx, color: q.slot.color, name: q.slot.name, out: q.state === 'fall' || q.state === 'out' });
+      }
+    }
+    return out;
+  }
+  function drawGhosts(p, ox, oy, dt) {
+    const gs = ghostsFor(p);
+    if (!gs.length) return;
+    const { ctx, W, H } = p;
+    p.ghostPos = p.ghostPos || {};
+    for (const g of gs) {
+      ensure(g.idx + 2);
+      const tx = steps[g.idx] * SW, ty = -g.idx * SH;
+      let gp = p.ghostPos[g.key];
+      if (!gp || Math.abs(gp.y - ty) > SH * 40) gp = p.ghostPos[g.key] = { x: tx, y: ty };
+      const k = Math.min(1, dt * 18);
+      gp.x += (tx - gp.x) * k; gp.y += (ty - gp.y) * k;
+      const x = ox + gp.x, y = oy + gp.y;
+      if (y < -70 || y > H + 60 || x < -40 || x > W + 40) continue;
+      const f = g.idx > 0 ? (steps[g.idx] - steps[g.idx - 1]) || 1 : 1;   // facing = direction of their last step
+      ctx.save(); ctx.translate(x, y); ctx.globalAlpha = g.out ? 0.22 : 0.42;   // a knocked-out climber stays, dimmer, on the floor they fell from
+      ctx.fillStyle = '#1b1530'; rr(ctx, -7, -9, 5, 9, 2); ctx.fill(); rr(ctx, 2, -9, 5, 9, 2); ctx.fill();
+      ctx.fillStyle = g.color; rr(ctx, -11, -32, 22, 25, 10); ctx.fill();
+      ctx.fillStyle = '#fff7ec'; ctx.beginPath(); ctx.arc(f * 4, -38, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1b1530'; ctx.beginPath(); ctx.arc(f * 8, -39, 1.8, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = g.color; ctx.beginPath(); ctx.arc(f * 4, -40, 9.5, Math.PI, 0); ctx.fill();
+      const label = g.out ? g.name + ' 탈락' : g.name;
+      ctx.globalAlpha = g.out ? 0.55 : 0.8; ctx.font = '12px Jua, sans-serif'; ctx.textAlign = 'center';
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(27,21,48,.6)'; ctx.fillStyle = g.color;
+      ctx.strokeText(label, f * 4, -54); ctx.fillText(label, f * 4, -54);
       ctx.restore();
     }
   }
