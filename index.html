@@ -28,6 +28,7 @@
 }
 html, body { height: 100%; }
 [hidden] { display: none !important; }
+*, *::before, *::after { box-sizing: border-box; }
 body {
   background: var(--ink); color: var(--paper); font-family: var(--body);
   overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: manipulation;
@@ -108,8 +109,8 @@ body {
 }
 .seg button[aria-pressed="true"], .tab[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
 .seg-label { font-size: 12px; font-weight: 700; color: #7a6f8c; letter-spacing: .05em; }
-.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.slots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tabs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.slots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
 .slot {
   display: grid; gap: 4px; text-align: left; border: 3px solid #e4d8c6; background: #fbf2e4; color: #8a7f9c;
   border-radius: 16px; padding: 10px 12px; cursor: pointer; font-family: var(--body);
@@ -123,11 +124,11 @@ body {
 .items span { font-size: 12px; font-weight: 700; border-radius: 8px; padding: 3px 8px; background: var(--ic); color: var(--ink); }
 .field { display: grid; gap: 4px; text-align: left; }
 .field label { font-size: 12px; font-weight: 700; color: #7a6f8c; }
-.field input {
+.field input { width: 100%; min-width: 0;
   font-family: var(--body); font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 2px solid #e4d8c6; background: #fff; color: var(--ink);
 }
 .field input:focus { outline: none; border-color: var(--ink); }
-.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .code { font-family: var(--display); font-size: 40px; letter-spacing: .12em; line-height: 1; color: var(--ember-deep); }
 .members { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; text-align: left; }
 .members li { display: flex; align-items: center; gap: 8px; background: #fbf2e4; border-radius: 12px; padding: 8px 12px; font-weight: 700; font-size: 14px; }
