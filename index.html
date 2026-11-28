@@ -430,7 +430,7 @@ body {
 
   function resetPlayer(p) {
     Object.assign(p, { idx: 0, facing: 1, gauge: 1, state: 'wait', px: 0, py: 0, hop: 0, fallV: 0, shake: 0, camX: 0, camY: 0,
-      reachedAt: 0, why: '', picked: new Set(), fx: { fog: 0, freeze: 0, heavy: 0 }, shield: false, pending: [], fxKey: '', toastT: 0 });
+      reachedAt: 0, best: 0, bestAt: 0, why: '', picked: new Set(), fx: { fog: 0, freeze: 0, heavy: 0 }, shield: false, pending: [], fxKey: '', toastT: 0 });
     p.scoreEl.textContent = '0'; p.resEl.hidden = true; p.toastEl.style.opacity = 0;
     renderShield(p);
   }
@@ -445,12 +445,13 @@ body {
       p.idx++; ensure(p.idx + 80);
       p.gauge = Math.min(1, p.gauge + 0.11);
       p.hop = 1; p.reachedAt = clock;
+      if (p.idx > p.best) { p.best = p.idx; p.bestAt = clock; }
       p.scoreEl.textContent = p.idx;
       blip(330 * Math.pow(2, (p.slot.tone + (p.idx % 5) * 2) / 12), .07);
       if (p.idx % 50 === 0) blip(880, .25, 'sine', .08);
       const it = items[p.idx];
       if (it && !p.picked.has(p.idx)) { p.picked.add(p.idx); pickup(p, it); }
-      if (p.online) setP({ idx: p.idx, rt: Math.round(clock * 1000) });
+      if (p.online) setP({ idx: p.idx, bst: p.best, rt: Math.round(p.bestAt * 1000) });
     } else fail(p, 'miss');
   }
   function toast(p, msg) { p.toastEl.textContent = msg; p.toastEl.style.opacity = 1; p.toastT = 1.6; }
@@ -510,9 +511,25 @@ body {
     setTimeout(() => {
       if (p.state !== 'fall') return;
       p.state = 'out';
-      showLaneResult(p, why === 'time' ? '탈락: 체력이 다 닳았어요' : '탈락: 발을 헛디뎠어요');
+      const reason = why === 'time' ? '체력이 다 닳았어요' : '발을 헛디뎠어요';
+      if (p.online && phase === 'play') {
+        showLaneResult(p, `${reason}. 2초 뒤 다시 도전`);
+        setTimeout(() => { if (phase === 'play' && p.state === 'out') respawn(p); }, 2000);
+        return;
+      }
+      showLaneResult(p, '탈락: ' + reason);
       if (mode === 'local' && phase === 'play' && players.every(q => q.state === 'out')) endRound();
     }, 700);
+  }
+  // online only: a knocked-out climber starts again from the ground in the same round; the round's best height counts
+  function respawn(p) {
+    Object.assign(p, { idx: 0, facing: 1, gauge: 1, state: 'play', px: 0, py: 0, hop: 0, fallV: 0, shake: 0, camX: 0, camY: 0,
+      picked: new Set(), fx: { fog: 0, freeze: 0, heavy: 0 }, shield: false, pending: [] });
+    p.scoreEl.textContent = '0'; p.resEl.hidden = true;
+    renderShield(p);
+    toast(p, `다시 도전! 최고 ${p.best}층을 넘어 보세요`);
+    blip(520, .12, 'sine', .07);
+    setP({ idx: 0, st: 'play', bst: p.best });
   }
   function showLaneResult(p, sub) {
     p.resEl.innerHTML = '';
@@ -550,7 +567,7 @@ body {
     for (const p of players) {
       if (p.state === 'play') { p.state = 'end'; p.pending = []; renderShield(p); showLaneResult(p, '시간 종료'); }
     }
-    if (mode === 'online' && online.me) setP({ idx: online.me.idx, st: online.me.state === 'end' ? 'end' : 'out', rt: Math.round(online.me.reachedAt * 1000) });
+    if (mode === 'online' && online.me) setP({ idx: online.me.idx, bst: online.me.best, st: 'end', rt: Math.round(online.me.bestAt * 1000) });
     clearTimeout(endTimer);
     endTimer = setTimeout(showResults, mode === 'online' ? 1500 : 900);
   }
@@ -558,18 +575,18 @@ body {
     let rows;
     if (mode === 'online') {
       const me = online.me;
-      rows = [{ name: (nick || '나') + ' (나)', key: nick, color: me.slot.color, idx: me.idx, rt: Math.round(me.reachedAt * 1000), out: me.state !== 'end' }];
+      rows = [{ name: (nick || '나') + ' (나)', key: nick, color: me.slot.color, idx: me.best, rt: Math.round(me.bestAt * 1000), online: true }];
       for (const q of online.peers) {
         const pr = q.presence || {};
         if (q.sameTab || pr.rd !== online.round) continue;
-        rows.push({ name: cleanName(pr.n), key: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.idx | 0), rt: +pr.rt || 0, out: pr.st === 'out' });
+        rows.push({ name: cleanName(pr.n), key: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.bst | 0, pr.idx | 0), rt: +pr.rt || 0, online: true });
       }
     } else {
       rows = players.map(p => ({ name: p.slot.name, color: p.slot.color, idx: p.idx, rt: p.reachedAt, out: p.state !== 'end' }));
     }
     rows.sort((a, b) => b.idx - a.idx || a.rt - b.rt || String(a.key || a.name).localeCompare(String(b.key || b.name)));   // same order on every phone
     const top = rows[0];
-    const best = getBest(), myTop = mode === 'online' ? online.me.idx : top.idx;
+    const best = getBest(), myTop = mode === 'online' ? online.me.best : top.idx;
     const newBest = myTop > best; if (newBest) save('best', myTop);
     const tie = rows[1] && rows[1].idx === top.idx && rows[1].rt === top.rt;
     $('resTitle').textContent = rows.length === 1 ? `${top.idx}층` : tie ? '무승부' : `${top.name} 승리`;
@@ -586,7 +603,7 @@ body {
     rows.forEach((r, k) => {
       if (!prev || r.idx !== prev.idx || r.rt !== prev.rt) pos = k + 1;
       prev = r;
-      addRow(String(pos), r.color, r.name, `${r.out ? '탈락' : '완주'}, ${(r.idx * M_PER_STEP).toFixed(1)} m`, `${r.idx}층`);
+      addRow(String(pos), r.color, r.name, `${r.online ? '최고 기록' : r.out ? '탈락' : '완주'}, ${(r.idx * M_PER_STEP).toFixed(1)} m`, `${r.idx}층`);
     });
     addRow('', '#efe4d3', '최고', newBest ? '새 기록' : '이 기기 기록', `${getBest()}층`);
     $('btnLobby').textContent = mode === 'online' ? '대기실로' : '처음 화면으로';
@@ -832,20 +849,20 @@ body {
   function renderRivals() {
     const me = online.me;
     if (!me || mode !== 'online') return;
-    const rows = [{ name: '나', color: me.slot.color, idx: me.idx, out: me.state === 'out' || me.state === 'fall', me: true }];
+    const rows = [{ name: '나', color: me.slot.color, idx: me.idx, best: me.best, out: me.state === 'out' || me.state === 'fall', me: true }];
     for (const q of online.peers) {
       const pr = q.presence || {};
       if (q.sameTab || pr.rd !== online.round) continue;
-      rows.push({ name: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.idx | 0), out: pr.st === 'out' });
+      rows.push({ name: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.idx | 0), best: Math.max(0, pr.bst | 0, pr.idx | 0), out: pr.st === 'out' });
     }
-    rows.sort((a, b) => b.idx - a.idx);
+    rows.sort((a, b) => b.best - a.best || b.idx - a.idx);
     const box = me.rivalsEl; box.innerHTML = '';
     if (rows.length < 2) return;
     for (const r of rows.slice(0, 8)) {
       const d = document.createElement('div'); d.className = 'rival' + (r.out ? ' out' : '') + (r.me ? ' me' : '');
       d.style.setProperty('--rc', r.color);
       const i = document.createElement('i'), s = document.createElement('span'), b = document.createElement('b');
-      s.textContent = r.name; b.textContent = r.idx + '층';
+      s.textContent = r.name; b.textContent = r.best > r.idx ? `${r.idx}층 (최고 ${r.best})` : r.idx + '층';
       d.append(i, s, b); box.appendChild(d);
     }
   }
@@ -1062,6 +1079,7 @@ body {
     }
     if (p.state !== 'play') { p.fx.fog = p.fx.freeze = p.fx.heavy = 0; }
     const parts = [];
+    if (p.online && p.best > p.idx) parts.push([`최고 ${p.best}층`, '#fff7ec', '']);
     if (p.shield) parts.push([`방패 보유 (${p.slot.useHint})`, ITEMS.shield.color, '']);
     for (const a of p.pending) parts.push([`${ITEMS[a.t].name}까지 ${Math.ceil(a.left)}`, ITEMS[a.t].color, 'warn']);
     for (const k of ATTACKS) if (p.fx[k] > 0) parts.push([`${ITEMS[k].name} ${Math.ceil(p.fx[k])}`, ITEMS[k].color, '']);
