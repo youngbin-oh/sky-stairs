@@ -70,7 +70,6 @@ body {
   padding: 0 6px calc(env(safe-area-inset-bottom, 0px) + 14px);
   background: linear-gradient(to bottom, rgba(var(--zc), 0) 35%, rgba(var(--zc), .16) 75%, rgba(var(--zc), .34));
   box-shadow: inset 1px 0 0 rgba(255,247,236,.18);
-  transition: background-color .12s;
 }
 .z:first-child { box-shadow: none; }
 .z.t { --zc: 91,75,183; }
@@ -86,8 +85,7 @@ body {
 .z.s.urgent span { animation: pulse .5s infinite alternate; }
 @keyframes pulse { to { transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .z.s.urgent span { animation: none; outline: 3px solid var(--paper); } }
-.z.pressed { background-color: rgba(var(--zc), .38); }
-.z.pressed span { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,.3); }
+.z.pressed span { opacity: .75; }   /* a quiet acknowledgement; the column itself does not change */
 .lres { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(27,21,48,.55); text-align: center; pointer-events: none; }
 .lres div { font-family: var(--display); font-size: clamp(22px, 5vmin, 34px); line-height: 1.3; }
 .lres small { display: block; font-family: var(--body); font-size: 13px; color: var(--muted); }
@@ -231,7 +229,7 @@ body {
   </div>
 </div>
 
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 (() => {
   const $ = id => document.getElementById(id);
@@ -658,20 +656,71 @@ body {
     renderLobby();
   }
 
-  // ---------- online transport without Claude: WebRTC through PeerJS's free public signaling server ----------
-  // The room creator's phone is the hub: it keeps everyone's presence and re-broadcasts the whole set.
-  function peerjsRoom() {
-    if (typeof window.Peer !== 'function' || typeof window.RTCPeerConnection !== 'function') return null;
-    const PREFIX = 'sky-stairs-v1-';
-    const join = (code, create) => new Promise((resolve, reject) => {
-      const handlers = [], errHandlers = [], conns = new Map();
-      let peers = new Map(), myId = null, mine = {}, hostConn = null, closed = false, settled = false, sendTimer = null;
+  // ---------- online transport without Claude: a public MQTT broker over secure WebSocket ----------
+  // Every phone talks to the broker like an ordinary web connection, so it works on Wi-Fi and mobile data alike.
+  // Each player keeps one retained message per room (their presence); newcomers receive everyone's at once,
+  // and the broker clears a player's message when their connection dies (last will).
+  function mqttRoom() {
+    if (!window.mqtt || typeof window.mqtt.connect !== 'function') return null;
+    const BROKERS = [
+      { url: 'wss://public.cloud.shiftr.io', username: 'public', password: 'public' },   // port 443
+      { url: 'wss://broker.emqx.io:8084/mqtt' },
+      { url: 'wss://broker.hivemq.com:8884/mqtt' },
+    ];
+    const ROOT = 'sky-stairs-yb/v1/';
+    const connectAny = async (myId, willTopic) => {
+      for (const b of BROKERS) {
+        try {
+          return await new Promise((res, rej) => {
+            const c = window.mqtt.connect(b.url, { username: b.username, password: b.password, clientId: myId, clean: true,
+              keepalive: 15, reconnectPeriod: 2000, connectTimeout: 6000, will: { topic: willTopic, payload: '', qos: 1, retain: true } });
+            const t = setTimeout(() => { c.end(true); rej(new Error('timeout')); }, 7000);
+            c.once('connect', () => { clearTimeout(t); res(c); });
+            c.once('error', e => { clearTimeout(t); c.end(true); rej(e); });
+          });
+        } catch (e) { /* try the next broker */ }
+      }
+      throw { type: 'network' };
+    };
+    const join = async (code, create) => {
+      const myId = 'ss' + Math.random().toString(36).slice(2, 12);
+      const base = ROOT + code + '/p/';
+      const client = await connectAny(myId, base + myId);
+      const handlers = [], errHandlers = [], seen = new Map();
+      let peers = new Map(), mine = {}, closed = false, sendTimer = null;
       const snapshot = () => [...peers].map(([id, presence]) => ({ peer: id, sameTab: id === myId, isMe: id === myId, presence }));
       const fire = () => { const ps = snapshot(); handlers.forEach(h => h({ peers: ps, joined: [], left: [], updated: [] })); };
-      const broadcast = () => { const all = Object.fromEntries(peers); for (const c of conns.values()) if (c.open) c.send({ t: 'all', all }); };
-      const peer = create ? new window.Peer(PREFIX + code) : new window.Peer();
-      const drop = msg => { if (closed) return; closed = true; errHandlers.forEach(f => f({ code: 'upstream_error', message: msg })); try { peer.destroy(); } catch (e) {} };
-      const api = {
+      const publishNow = () => { if (!closed && client.connected) client.publish(base + myId, JSON.stringify(mine), { qos: 0, retain: true }); };
+      client.on('message', (topic, buf) => {
+        if (!topic.startsWith(base)) return;
+        const id = topic.slice(base.length);
+        if (!/^ss[a-z0-9]{1,16}$/.test(id) || id === myId) return;
+        if (!buf || !buf.length) { if (peers.delete(id)) fire(); return; }
+        if (buf.length > 4096) return;
+        let pr; try { pr = JSON.parse(new TextDecoder().decode(buf)); } catch (e) { return; }
+        if (!pr || typeof pr !== 'object' || Array.isArray(pr)) return;
+        seen.set(id, performance.now()); peers.set(id, pr); fire();
+      });
+      client.on('connect', publishNow);   // after a reconnect, put our presence back
+      await new Promise((res, rej) => client.subscribe(base + '+', { qos: 0 }, e => (e ? rej(e) : res())));
+      peers.set(myId, mine);
+      // retained presences arrive right after subscribing; give them a moment, then check the room
+      await new Promise(r => setTimeout(r, 1500));
+      const others = peers.size - 1;
+      if (!create && others === 0) { client.end(true); throw { type: 'peer-unavailable' }; }
+      if (create && others > 0) { client.end(true); throw { type: 'unavailable-id' }; }
+      publishNow();
+      // heartbeat: republish every 10 s; forget anyone silent for 35 s (a stale message nobody cleared)
+      const hb = setInterval(() => {
+        if (closed) return;
+        publishNow();
+        const now = performance.now(); let gone = false;
+        for (const id of [...peers.keys()]) if (id !== myId && now - (seen.get(id) || 0) > 35000) { peers.delete(id); gone = true; }
+        if (gone) fire();
+      }, 10000);
+      const clear = () => { try { client.publish(base + myId, '', { qos: 1, retain: true }); } catch (e) {} };
+      addEventListener('pagehide', clear);
+      return {
         p2p: true,
         peers: snapshot,
         onPeers(h, onErr) { handlers.push(h); if (onErr) errHandlers.push(onErr); setTimeout(() => h({ peers: snapshot(), joined: [], left: [], updated: [] }), 0); return () => {}; },
@@ -679,43 +728,15 @@ body {
           mine = { ...mine };
           for (const k in patch) { if (patch[k] === null) delete mine[k]; else mine[k] = JSON.parse(JSON.stringify(patch[k])); }
           peers.set(myId, mine); fire();
-          clearTimeout(sendTimer);
-          sendTimer = setTimeout(() => { if (create) broadcast(); else if (hostConn && hostConn.open) hostConn.send({ t: 'p', p: mine }); }, 30);
+          if (!sendTimer) sendTimer = setTimeout(() => { sendTimer = null; publishNow(); }, 50);   // coalesce bursts
           return Promise.resolve();
         },
-        leave() { closed = true; try { peer.destroy(); } catch (e) {} return Promise.resolve(); },
+        leave() {
+          closed = true; clearInterval(hb); removeEventListener('pagehide', clear);
+          return new Promise(res => { try { client.publish(base + myId, '', { qos: 1, retain: true }, () => { client.end(); res(); }); } catch (e) { client.end(true); res(); } setTimeout(res, 1500); });
+        },
       };
-      const done = (err) => { if (settled) return; settled = true; clearTimeout(timer); if (err) { reject(err); try { peer.destroy(); } catch (e) {} } else resolve(api); };
-      const timer = setTimeout(() => done({ type: 'timeout' }), 15000);
-      peer.on('open', id => {
-        myId = id; peers.set(myId, mine);
-        if (create) {
-          peer.on('connection', c => {
-            c.on('open', () => { conns.set(c.peer, c); broadcast(); });
-            c.on('data', d => { if (d && d.t === 'p' && d.p && typeof d.p === 'object') { conns.set(c.peer, c); peers.set(c.peer, d.p); fire(); broadcast(); } });
-            c.on('close', () => { conns.delete(c.peer); peers.delete(c.peer); fire(); broadcast(); });
-          });
-          done();
-        } else {
-          hostConn = peer.connect(PREFIX + code, { reliable: true });
-          hostConn.on('open', () => { hostConn.send({ t: 'p', p: mine }); done(); });
-          hostConn.on('data', d => {
-            if (!d || d.t !== 'all' || !d.all || typeof d.all !== 'object') return;
-            const m = new Map(Object.entries(d.all)); m.set(myId, mine); peers = m; fire();
-          });
-          hostConn.on('close', () => drop('host left'));
-        }
-      });
-      // iOS pauses a page while you are in another app (e.g. sending the invite in a messenger), which drops the
-      // link to the signaling server; without it newcomers cannot find this phone. Reconnect whenever it drops.
-      const revive = () => { if (!closed && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch (e) {} } };
-      peer.on('disconnected', () => setTimeout(revive, 800));
-      document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(revive, 300); });
-      peer.on('error', e => {
-        if (!settled) { done(e); return; }
-        if (['network', 'server-error', 'socket-error', 'socket-closed', 'unavailable-id'].includes(e && e.type)) setTimeout(revive, 3000);
-      });
-    });
+    };
     return { p2p: true, join };
   }
 
@@ -765,7 +786,7 @@ body {
       $('shareBox').hidden = true;
       online.nr.onPeers(onPeers, () => {
         online.nr = null; online.peers = [];
-        const msg = online.room.p2p ? '방을 만든 사람이 나가서 방이 닫혔어요.' : '연결이 끊겼어요. 다시 입장해 주세요.';
+        const msg = '연결이 끊겼어요. 다시 입장해 주세요.';
         if (phase === 'lobby') $('onlineMsg').textContent = msg; else if (online.me) toast(online.me, msg);
         renderLobby();
       });
@@ -925,7 +946,7 @@ body {
       $('roomCode').textContent = online.code.toUpperCase();
       $('btnShare').hidden = !online.room.p2p;   // inside claude.ai the page address is not shareable this way
       $('roomNote').textContent = online.room.p2p
-        ? '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다. 방을 만든 사람이 나가면 방이 닫혀요. 제한 시간과 모드는 시작 버튼을 누른 사람의 설정을 따릅니다.'
+        ? '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다. 제한 시간과 모드는 시작 버튼을 누른 사람의 설정을 따릅니다.'
         : '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다. 제한 시간과 모드는 시작 버튼을 누른 사람의 설정을 따릅니다.';
       renderMembers();
     }
@@ -1331,7 +1352,7 @@ body {
     (async () => {
       // inside claude.ai use its room; anywhere else (or when it is unavailable) fall back to peer-to-peer
       try { online.room = window.claude && window.claude.use ? await window.claude.use('room') : null; } catch (e) { online.room = null; }
-      if (!online.room) online.room = peerjsRoom();
+      if (!online.room) online.room = mqttRoom();
       online.ready = true;
       if (phase === 'lobby') renderLobby();
     })();
