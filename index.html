@@ -558,16 +558,16 @@ body {
     let rows;
     if (mode === 'online') {
       const me = online.me;
-      rows = [{ name: (nick || '나') + ' (나)', color: me.slot.color, idx: me.idx, rt: me.reachedAt * 1000, out: me.state !== 'end' }];
+      rows = [{ name: (nick || '나') + ' (나)', key: nick, color: me.slot.color, idx: me.idx, rt: Math.round(me.reachedAt * 1000), out: me.state !== 'end' }];
       for (const q of online.peers) {
         const pr = q.presence || {};
         if (q.sameTab || pr.rd !== online.round) continue;
-        rows.push({ name: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.idx | 0), rt: +pr.rt || 0, out: pr.st === 'out' });
+        rows.push({ name: cleanName(pr.n), key: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.idx | 0), rt: +pr.rt || 0, out: pr.st === 'out' });
       }
     } else {
       rows = players.map(p => ({ name: p.slot.name, color: p.slot.color, idx: p.idx, rt: p.reachedAt, out: p.state !== 'end' }));
     }
-    rows.sort((a, b) => b.idx - a.idx || a.rt - b.rt);
+    rows.sort((a, b) => b.idx - a.idx || a.rt - b.rt || String(a.key || a.name).localeCompare(String(b.key || b.name)));   // same order on every phone
     const top = rows[0];
     const best = getBest(), myTop = mode === 'online' ? online.me.idx : top.idx;
     const newBest = myTop > best; if (newBest) save('best', myTop);
@@ -680,7 +680,15 @@ body {
           hostConn.on('close', () => drop('host left'));
         }
       });
-      peer.on('error', e => { if (!settled) done(e); });
+      // iOS pauses a page while you are in another app (e.g. sending the invite in a messenger), which drops the
+      // link to the signaling server; without it newcomers cannot find this phone. Reconnect whenever it drops.
+      const revive = () => { if (!closed && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch (e) {} } };
+      peer.on('disconnected', () => setTimeout(revive, 800));
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(revive, 300); });
+      peer.on('error', e => {
+        if (!settled) { done(e); return; }
+        if (['network', 'server-error', 'socket-error', 'socket-closed', 'unavailable-id'].includes(e && e.type)) setTimeout(revive, 3000);
+      });
     });
     return { p2p: true, join };
   }
@@ -744,6 +752,7 @@ body {
         t === 'browser-incompatible' ? '이 브라우저는 온라인 대전을 지원하지 않아요.' :
         t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'timeout' ? '연결 서버에 닿지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.' :
         '방에 들어가지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+      if (t) $('onlineMsg').textContent += ` (오류: ${String(t).slice(0, 30)})`;
     } finally { $('btnCreate').disabled = $('btnJoin').disabled = false; }
     renderLobby();
   }
