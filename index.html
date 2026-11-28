@@ -184,8 +184,8 @@ body {
     <div id="paneOnline" hidden style="display:grid;gap:12px">
       <p id="onlineState" class="note">온라인 연결을 확인하는 중입니다.</p>
       <div id="onlineJoin" hidden style="display:grid;gap:10px">
-        <div class="field"><label for="inNick">닉네임</label><input id="inNick" maxlength="8" autocomplete="off" placeholder="최대 8자"></div>
-        <div class="field"><label for="inCode">방 코드</label><input id="inCode" maxlength="4" autocomplete="off" autocapitalize="off" placeholder="친구에게 받은 4자리 코드"></div>
+        <div class="field"><label for="inNick">닉네임</label><input id="inNick" maxlength="8" autocomplete="off" placeholder="비워 두면 자동으로 지어 드려요"></div>
+        <div class="field"><label for="inCode">방 코드</label><input id="inCode" maxlength="4" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="받은 4자리 코드 (초대 링크면 자동 입력)"></div>
         <div class="row2">
           <button class="go alt" id="btnCreate" type="button">새 방 만들기</button>
           <button class="go alt" id="btnJoin" type="button">입장</button>
@@ -195,6 +195,8 @@ body {
         <div class="seg-label">방 코드</div>
         <div class="code" id="roomCode"></div>
         <p class="note" id="roomNote">친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다.</p>
+        <button class="go alt" id="btnShare" type="button" hidden>초대 링크 보내기</button>
+        <div class="field" id="shareBox" hidden><label for="shareLink">초대 링크 (길게 눌러 복사)</label><input id="shareLink" readonly></div>
         <ul class="members" id="members"></ul>
         <button class="go" id="btnOnlineStart" type="button">모두 함께 시작</button>
         <button class="sub" id="btnLeave" type="button">방 나가기</button>
@@ -208,7 +210,8 @@ body {
   <div class="card">
     <h2 id="resTitle">결과</h2>
     <ol class="rank" id="rank"></ol>
-    <button class="go" id="btnAgain" type="button">다시 하기</button>
+    <p class="note" id="autoNext"></p>
+    <button class="go" id="btnAgain" type="button">지금 다시 하기</button>
     <button class="sub" id="btnLobby" type="button">처음 화면으로</button>
   </div>
 </div>
@@ -507,7 +510,7 @@ body {
 
   // ---------- round flow ----------
   function runCountdown(lim) {
-    clearTimeout(endTimer); clearInterval(countTimer);
+    clearTimeout(endTimer); clearInterval(countTimer); cancelAuto();
     roundLimit = lim; roundLeft = lim; clock = 0;
     $('lobby').hidden = true; $('results').hidden = true; $('btnQuit').hidden = false;
     $('timer').hidden = false; $('timer').textContent = lim + '초'; $('timer').classList.remove('low');
@@ -576,6 +579,29 @@ body {
     $('btnLobby').textContent = mode === 'online' ? '대기실로' : '처음 화면으로';
     $('results').hidden = false; $('btnQuit').hidden = true; $('timer').hidden = true;
     $('btnAgain').focus();
+    scheduleAuto();
+  }
+  // next round starts by itself. Online, phones fire in peer order 1.5 s apart, so the first
+  // one's start reaches the rest before their own timers go off and the room stays together.
+  const AUTO_NEXT = 8;
+  let autoTimer = null;
+  function cancelAuto() { clearInterval(autoTimer); autoTimer = null; $('autoNext').textContent = ''; }
+  function scheduleAuto() {
+    cancelAuto();
+    let rank = 0;
+    if (mode === 'online') {
+      const labels = online.peers.map(q => q.peer).sort(), mine = online.peers.find(q => q.sameTab);
+      rank = Math.max(0, mine ? labels.indexOf(mine.peer) : 0);
+    }
+    const t0 = performance.now(), shown = AUTO_NEXT * 1000, fireAt = shown + rank * 1500;
+    const tick = () => {
+      const el = performance.now() - t0, s = Math.ceil((shown - el) / 1000);
+      $('autoNext').textContent = s > 0 ? `다음 판이 ${s}초 뒤 자동으로 시작돼요` : '곧 시작돼요';
+      if (el < fireAt) return;
+      cancelAuto();
+      if (mode === 'online') { if (online.nr) startOnline(online.lim); else toLobby(); } else startLocal();
+    };
+    tick(); autoTimer = setInterval(tick, 250);
   }
   function startLocal() {
     mode = 'local';
@@ -585,7 +611,7 @@ body {
     runCountdown(limit);
   }
   function toLobby() {
-    clearTimeout(endTimer); clearInterval(countTimer);
+    clearTimeout(endTimer); clearInterval(countTimer); cancelAuto();
     phase = 'lobby'; $('countdown').hidden = true; $('timer').hidden = true; stopMusic();
     $('results').hidden = true; $('lobby').hidden = false; $('btnQuit').hidden = true;
     players = []; $('arena').innerHTML = '';
@@ -657,11 +683,25 @@ body {
     return Math.max(0, i) % ONLINE_COLORS.length;
   }
   const newCode = () => Array.from({ length: 4 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 31)]).join('');
+  const NICK_ADJ = ['빠른', '용감한', '졸린', '신난', '작은', '배고픈', '날쌘', '씩씩한', '수줍은', '느긋한'];
+  const NICK_ANI = ['다람쥐', '고양이', '펭귄', '여우', '토끼', '수달', '부엉이', '판다', '고슴도치', '거북이'];
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const autoNick = () => (pick(NICK_ADJ) + pick(NICK_ANI)).slice(0, 8);
+  const normCode = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 4);
+  // an invite link carries the room code in the address: …/#r-ab12
+  const codeFromHash = () => { const m = /^#r-([a-z0-9]{4})$/i.exec(location.hash); return m ? m[1].toLowerCase() : ''; };
+  function setHash(code) {
+    try { history.replaceState(null, '', code ? '#r-' + code : location.pathname + location.search); } catch (e) {}
+  }
+  const inviteUrl = () => location.href.split('#')[0] + '#r-' + online.code;
   async function joinRoom(code, create) {
     $('onlineMsg').textContent = '';
-    nick = $('inNick').value.trim().slice(0, 8); save('nick', nick);
-    if (!nick) { $('onlineMsg').textContent = '닉네임을 입력하세요.'; $('inNick').focus(); return; }
-    if (!/^[a-z0-9]{4}$/.test(code)) { $('onlineMsg').textContent = '방 코드는 영문 소문자와 숫자 4자리입니다.'; $('inCode').focus(); return; }
+    nick = $('inNick').value.trim().slice(0, 8);
+    if (!nick) { nick = autoNick(); $('inNick').value = nick; }
+    save('nick', nick);
+    code = normCode(code);
+    if (!create && !code) { $('onlineMsg').textContent = '방 코드를 입력하거나, 친구에게 받은 초대 링크로 들어오세요.'; $('inCode').focus(); return; }
+    if (!/^[a-z0-9]{4}$/.test(code)) { $('onlineMsg').textContent = '방 코드는 영문과 숫자 4자리입니다.'; $('inCode').focus(); return; }
     $('btnCreate').disabled = $('btnJoin').disabled = true;
     $('onlineMsg').textContent = create ? '방을 만드는 중...' : '방에 들어가는 중...';
     try {
@@ -673,6 +713,9 @@ body {
         }
       } else online.nr = await online.room.join('stairs-' + code);
       online.code = code; online.peers = online.nr.peers();
+      if (online.room.p2p) setHash(code);   // the address bar itself becomes the invite link
+      online.joinedAt = performance.now();  // for a few seconds, a round already running is joined automatically
+      $('shareBox').hidden = true;
       online.nr.onPeers(onPeers, () => {
         online.nr = null; online.peers = [];
         const msg = online.room.p2p ? '방을 만든 사람이 나가서 방이 닫혔어요.' : '연결이 끊겼어요. 다시 입장해 주세요.';
@@ -693,6 +736,7 @@ body {
   }
   async function leaveRoom() {
     const nr = online.nr; online.nr = null; online.peers = []; online.code = '';
+    if (online.room && online.room.p2p) setHash('');
     if (nr) { try { await nr.leave(); } catch (e) {} }
     renderLobby();
   }
@@ -705,6 +749,7 @@ body {
       const go = pr.go;
       if (go && typeof go.r === 'string' && !online.seen.has(go.r)) {
         online.seen.add(go.r);
+        if (justJoined()) continue;   // a newcomer joins through the running-round path below, with the real time left
         const fresh = Math.abs(Date.now() - (+go.at || 0)) < 8000;
         const idle = phase === 'lobby' && lobbyTab === 'online' || (mode === 'online' && phase === 'end');
         if (fresh && idle && LIMITS.includes(go.lim) && Number.isFinite(go.seed)) beginOnline({ r: go.r.slice(0, 24), seed: go.seed | 0, lim: go.lim });
@@ -716,28 +761,51 @@ body {
         if (k > (online.lastAtk[q.peer] || 0)) { online.lastAtk[q.peer] = k; incoming(me, atk.t, cleanName(pr.n)); }
       }
     }
+    if (phase === 'lobby' && justJoined()) {
+      const run = runningRound();
+      if (run && run.left >= 6) { online.joinedAt = -1e9; joinRunning(run); }
+    }
     if (phase === 'lobby') renderMembers();
     renderRivals();
   }
-  function startOnline() {
+  const justJoined = () => performance.now() - (online.joinedAt || -1e9) < 4000;
+  // a round someone else is still playing: its course, length and the most time anyone has left
+  function runningRound() {
+    let run = null;
+    for (const q of online.peers) {
+      const pr = q.presence || {};
+      if (q.sameTab || typeof pr.rd !== 'string' || !pr.rd || (pr.st !== 'play' && pr.st !== 'out') || pr.rd === online.round) continue;
+      if (!Number.isFinite(pr.sd) || !LIMITS.includes(pr.lim) || !(pr.left > 0)) continue;
+      if (!run || pr.left > run.left) run = { r: pr.rd.slice(0, 24), seed: pr.sd | 0, lim: pr.lim, left: Math.min(pr.left, pr.lim) };
+    }
+    return run;
+  }
+  function joinRunning(run) {
+    online.seen.add(run.r);
+    beginOnline({ r: run.r, seed: run.seed, lim: run.lim, left: Math.max(1, run.left - 2.1) });   // 2.1 s = our own 3-2-1
+  }
+  function startOnline(lim) {
     if (!online.nr) return;
-    const go = { r: Math.random().toString(36).slice(2, 10), seed: randSeed(), lim: limit, at: Date.now() };
+    const go = { r: Math.random().toString(36).slice(2, 10), seed: randSeed(), lim: LIMITS.includes(lim) ? lim : limit, at: Date.now() };
     online.seen.add(go.r);
     setP({ go });
     beginOnline(go);
   }
   function beginOnline(go) {
     clearTimeout(endTimer);
-    mode = 'online'; online.round = go.r; online.lastAtk = {}; online.atkCount = 0;
+    mode = 'online'; online.round = go.r; online.lim = go.lim; online.lastAtk = {}; online.atkCount = 0; online.leftSent = -1;
+    // attacks thrown before we arrived are history, not incoming
+    for (const q of online.peers) { const a = q.presence && q.presence.atk; if (a && a.r === go.r) online.lastAtk[q.peer] = +a.k || 0; }
     const c = myColorIdx();
     buildLanes([{ name: nick || '나', ctl: '버튼, 또는 A / D, 방패 S', color: ONLINE_COLORS[c], tone: c, touch: true, useHint: '방패 버튼' }]);
     online.me = players[0]; online.me.online = true;
     const others = online.peers.filter(q => !q.sameTab).length;
     newCourse(go.seed, others > 0);
     resetPlayer(online.me);
-    setP({ n: nick, c, rd: go.r, idx: 0, st: 'play', rt: 0, atk: null });
+    const len = go.left || go.lim;
+    setP({ n: nick, c, rd: go.r, sd: go.seed, lim: go.lim, left: Math.ceil(len) + 2, idx: 0, st: 'play', rt: 0, atk: null });
     renderRivals();
-    runCountdown(go.lim);
+    runCountdown(len);
   }
   function renderRivals() {
     const me = online.me;
@@ -798,6 +866,7 @@ body {
       $('onlineJoin').hidden = !!online.nr; $('onlineRoom').hidden = !online.nr;
       if (document.activeElement !== $('inNick')) $('inNick').value = nick;
       $('roomCode').textContent = online.code.toUpperCase();
+      $('btnShare').hidden = !online.room.p2p;   // inside claude.ai the page address is not shareable this way
       $('roomNote').textContent = online.room.p2p
         ? '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다. 방을 만든 사람이 나가면 방이 닫혀요.'
         : '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다.';
@@ -814,13 +883,23 @@ body {
       const li = document.createElement('li'); li.style.setProperty('--rc', ONLINE_COLORS[i % 8]);
       const dot = document.createElement('i'), s = document.createElement('span'), em = document.createElement('em');
       s.textContent = q.sameTab ? `${nick || '나'} (나)` : cleanName(pr.n);
-      const playing = pr.rd && pr.st === 'play';
+      const playing = pr.rd && (pr.st === 'play' || pr.st === 'out') && pr.left > 0;   // a round runs until its time is up
       if (playing && !q.sameTab) busy = true;
       em.textContent = playing ? '게임 중' : '대기';
       li.append(dot, s, em); ul.appendChild(li);
     });
-    $('btnOnlineStart').disabled = busy;
-    $('btnOnlineStart').textContent = busy ? '진행 중인 판이 끝나면 시작' : `모두 함께 시작 (${sorted.length}명)`;
+    const run = busy ? runningRound() : null;
+    if (run && run.left >= 6) {
+      $('btnOnlineStart').disabled = false;
+      $('btnOnlineStart').textContent = `진행 중인 판에 참가 (${Math.ceil(run.left)}초 남음)`;
+    } else {
+      $('btnOnlineStart').disabled = busy;
+      $('btnOnlineStart').textContent = busy ? '곧 끝나요. 다음 판을 기다려 주세요' : `모두 함께 시작 (${sorted.length}명)`;
+    }
+  }
+  function onlineStartClick() {
+    const run = runningRound();
+    if (run && run.left >= 6) joinRunning(run); else startOnline(limit);
   }
 
   // ---------- input ----------
@@ -863,15 +942,25 @@ body {
   addEventListener('contextmenu', e => { if (phase !== 'lobby') e.preventDefault(); });
 
   $('btnStart').addEventListener('click', startLocal);
-  $('btnAgain').addEventListener('click', () => { if (mode === 'online') { if (online.nr) startOnline(); else toLobby(); } else startLocal(); });
+  $('btnAgain').addEventListener('click', () => { if (mode === 'online') { if (online.nr) startOnline(online.lim); else toLobby(); } else startLocal(); });
   $('btnLobby').addEventListener('click', toLobby);
   $('btnQuit').addEventListener('click', toLobby);
   $('tabLocal').addEventListener('click', () => { lobbyTab = 'local'; renderLobby(); });
   $('tabOnline').addEventListener('click', () => { lobbyTab = 'online'; renderLobby(); });
   $('btnCreate').addEventListener('click', () => joinRoom(newCode(), true));
-  $('btnJoin').addEventListener('click', () => joinRoom($('inCode').value.trim().toLowerCase(), false));
-  $('inCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom($('inCode').value.trim().toLowerCase(), false); });
-  $('btnOnlineStart').addEventListener('click', startOnline);
+  $('btnJoin').addEventListener('click', () => joinRoom($('inCode').value, false));
+  $('inCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom($('inCode').value, false); });
+  $('inCode').addEventListener('input', () => { const v = normCode($('inCode').value); if ($('inCode').value !== v) $('inCode').value = v; });
+  $('btnShare').addEventListener('click', async () => {
+    const url = inviteUrl();
+    if (navigator.share) {
+      try { await navigator.share({ title: '하늘 계단', text: `하늘 계단 같이 해요! 방 코드 ${online.code.toUpperCase()}`, url }); return; }
+      catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(url); $('onlineMsg').textContent = '초대 링크를 복사했어요. 친구에게 붙여 넣어 보내세요.'; }
+    catch (e) { $('shareLink').value = url; $('shareBox').hidden = false; $('shareLink').focus(); $('shareLink').select(); }
+  });
+  $('btnOnlineStart').addEventListener('click', onlineStartClick);
   $('btnLeave').addEventListener('click', leaveRoom);
   $('btnSound').addEventListener('click', () => { soundOn = !soundOn; save('sfx', soundOn); syncToggles(); });
   $('btnMusic').addEventListener('click', () => {
@@ -917,6 +1006,8 @@ body {
       roundLeft = Math.max(0, (roundEndAt - now) / 1000);
       $('timer').textContent = Math.ceil(roundLeft) + '초';
       $('timer').classList.toggle('low', roundLeft <= 10);
+      // tell the room how long this round still runs, so latecomers can join it
+      if (mode === 'online' && Math.ceil(roundLeft) !== online.leftSent) { online.leftSent = Math.ceil(roundLeft); setP({ left: online.leftSent }); }
       if (roundLeft <= 0) endRound();
     }
     for (const p of players) { update(p, dt); draw(p); }
@@ -1128,6 +1219,8 @@ body {
       const s = document.createElement('span'); s.style.setProperty('--ic', it.color); s.textContent = `${it.name}: ${it.desc}`;
       $('itemList').appendChild(s);
     }
+    const invited = codeFromHash();
+    if (invited) { lobbyTab = 'online'; $('inCode').value = invited; }
     renderLobby();
     requestAnimationFrame(t => { last = t; frame(t); });
     (async () => {
