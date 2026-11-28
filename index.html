@@ -1,0 +1,1146 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+</head>
+<body>
+<title>하늘 계단</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jua&family=Gothic+A1:wght@400;700&display=swap">
+<style>
+/* Layout: one-screen versus game. Local: up to four lanes side by side (2x2 on narrow screens). Online: one full lane per phone with a live rival list. Single committed dusk look. */
+:root {
+  --ink: #1b1530;
+  --paper: #fff7ec;
+  --ember: #ff7a45;
+  --ember-deep: #d6502a;
+  --violet: #5b4bb7;
+  --shield: #7fb4ff;
+  --muted: rgba(255,247,236,.75);
+  --glass: rgba(27,21,48,.55);
+  --display: "Jua", "Gothic A1", system-ui, sans-serif;
+  --body: "Gothic A1", system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif;
+  color-scheme: dark;
+}
+html, body { height: 100%; }
+[hidden] { display: none !important; }
+body {
+  background: var(--ink); color: var(--paper); font-family: var(--body);
+  overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: manipulation;
+}
+.arena {
+  position: fixed; inset: 0; display: grid; gap: 8px;
+  padding-left: max(8px, env(safe-area-inset-left, 0px));
+  padding-right: max(8px, env(safe-area-inset-right, 0px));
+  padding-block: calc(env(safe-area-inset-top, 0px) + 44px) calc(env(safe-area-inset-bottom, 0px) + 8px);
+}
+.lane { position: relative; overflow: hidden; border-radius: 18px; min-width: 0; min-height: 0; box-shadow: inset 0 0 0 3px var(--pc); }
+.lane canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.lhud { position: absolute; top: 10px; left: 12px; right: 12px; display: grid; gap: 6px; pointer-events: none; }
+.lrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lrow.top { align-items: flex-start; }
+.chip { font-family: var(--display); font-size: 16px; background: var(--pc); color: var(--ink); border-radius: 10px; padding: 2px 10px 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctl { font-size: 11px; color: var(--muted); text-align: right; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+.lscore { font-family: var(--display); font-size: clamp(32px, 7vmin, 56px); line-height: 1; font-variant-numeric: tabular-nums; text-shadow: 0 3px 0 rgba(0,0,0,.25); }
+.rivals { display: grid; gap: 3px; min-width: 0; max-width: 60%; }
+.rival { display: flex; align-items: center; gap: 6px; justify-content: flex-end; font-size: 12px; font-weight: 700; background: var(--glass); border-radius: 8px; padding: 2px 8px; }
+.rival i { width: 8px; height: 8px; border-radius: 50%; background: var(--rc); flex: none; }
+.rival span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rival b { font-variant-numeric: tabular-nums; }
+.rival.out { opacity: .5; }
+.rival.me { box-shadow: inset 0 0 0 2px var(--rc); }
+.gauge { height: 12px; border-radius: 6px; background: var(--glass); overflow: hidden; box-shadow: inset 0 0 0 2px rgba(255,247,236,.25); }
+.gauge i { display: block; height: 100%; width: 100%; background: var(--pc); border-radius: 6px; transform-origin: left; }
+.gauge.low i { background: var(--ember); }
+.irow { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fx { font-size: 11px; font-weight: 700; border-radius: 8px; padding: 3px 7px; background: var(--ic); color: var(--ink); }
+.fx.warn { background: var(--ink); color: var(--ic); box-shadow: inset 0 0 0 2px var(--ic); }
+.toast { position: absolute; left: 8px; right: 8px; top: 26%; text-align: center; font-family: var(--display); font-size: clamp(16px, 4vmin, 24px); color: var(--paper); text-shadow: 0 2px 0 rgba(0,0,0,.45), 0 0 10px rgba(0,0,0,.4); pointer-events: none; transition: opacity .3s; }
+.lctl { position: absolute; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: 1fr .8fr 1fr; gap: 8px; }
+.lbtn {
+  font-family: var(--display); font-size: clamp(14px, 3.6vmin, 21px); color: var(--paper); white-space: nowrap;
+  border: 0; border-radius: 16px; padding: 18px 4px 15px; cursor: pointer; touch-action: none;
+  box-shadow: 0 5px 0 rgba(0,0,0,.35);
+}
+.lbtn.t { background: var(--violet); }
+.lbtn.c { background: var(--ember-deep); }
+.lbtn.s { background: #3a4a6e; color: rgba(255,247,236,.6); }
+.lbtn.s.has { background: var(--shield); color: var(--ink); }
+.lbtn.s.urgent { animation: pulse .5s infinite alternate; }
+@keyframes pulse { to { transform: scale(1.06); } }
+@media (prefers-reduced-motion: reduce) { .lbtn.s.urgent { animation: none; outline: 3px solid var(--paper); } }
+.lbtn.pressed { transform: translateY(4px); box-shadow: 0 1px 0 rgba(0,0,0,.35); }
+.lbtn:focus-visible { outline: 3px solid var(--paper); outline-offset: 2px; }
+.lres { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(27,21,48,.55); text-align: center; pointer-events: none; }
+.lres div { font-family: var(--display); font-size: clamp(22px, 5vmin, 34px); line-height: 1.3; }
+.lres small { display: block; font-family: var(--body); font-size: 13px; color: var(--muted); }
+.countdown { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; font-family: var(--display); font-size: 160px; color: var(--paper); text-shadow: 0 8px 0 rgba(0,0,0,.3); }
+
+.topbar { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 8px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; z-index: 2; }
+.topbar button { background: var(--glass); color: var(--paper); border: 0; border-radius: 10px; padding: 5px 10px; font-family: var(--body); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.timer { font-family: var(--display); font-size: 18px; background: var(--glass); padding: 3px 12px 1px; border-radius: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timer.low { background: var(--ember-deep); }
+
+.overlay {
+  position: fixed; inset: 0; display: flex; overflow-y: auto; z-index: 3;
+  background: rgba(27,21,48,.6);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: calc(env(safe-area-inset-top, 0px) + 16px) calc(env(safe-area-inset-bottom, 0px) + 16px);
+}
+.card {
+  margin: auto; background: var(--paper); color: var(--ink); border-radius: 28px; padding: 24px 20px 20px;
+  width: min(480px, 100%); text-align: center; display: grid; gap: 14px;
+  box-shadow: 0 10px 0 rgba(0,0,0,.3);
+}
+.card h1 { font-family: var(--display); font-weight: 400; font-size: 44px; margin: 0; line-height: 1.05; color: var(--ember-deep); }
+.card h2 { font-family: var(--display); font-weight: 400; font-size: 32px; margin: 0; }
+.card p { margin: 0; font-size: 14px; line-height: 1.6; color: #4a4160; }
+.note { font-size: 12px !important; color: #7a6f8c !important; }
+.seg { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.seg button, .tab {
+  font-family: var(--body); font-weight: 700; font-size: 14px; border: 2px solid #e4d8c6; background: #fbf2e4; color: #6b5f86;
+  border-radius: 12px; padding: 8px 14px; cursor: pointer;
+}
+.seg button[aria-pressed="true"], .tab[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--paper); }
+.seg-label { font-size: 12px; font-weight: 700; color: #7a6f8c; letter-spacing: .05em; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.slots { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.slot {
+  display: grid; gap: 4px; text-align: left; border: 3px solid #e4d8c6; background: #fbf2e4; color: #8a7f9c;
+  border-radius: 16px; padding: 10px 12px; cursor: pointer; font-family: var(--body);
+}
+.slot b { font-family: var(--display); font-weight: 400; font-size: 20px; display: flex; justify-content: space-between; align-items: center; }
+.slot b span { font-family: var(--body); font-size: 11px; font-weight: 700; letter-spacing: .05em; }
+.slot small { font-size: 12px; line-height: 1.4; }
+.slot[aria-pressed="true"] { border-color: var(--pc); background: #fff; color: var(--ink); box-shadow: inset 0 0 0 2px var(--pc); }
+.slot:focus-visible, .seg button:focus-visible, .tab:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.items { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.items span { font-size: 12px; font-weight: 700; border-radius: 8px; padding: 3px 8px; background: var(--ic); color: var(--ink); }
+.field { display: grid; gap: 4px; text-align: left; }
+.field label { font-size: 12px; font-weight: 700; color: #7a6f8c; }
+.field input {
+  font-family: var(--body); font-size: 16px; padding: 10px 12px; border-radius: 12px; border: 2px solid #e4d8c6; background: #fff; color: var(--ink);
+}
+.field input:focus { outline: none; border-color: var(--ink); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.code { font-family: var(--display); font-size: 40px; letter-spacing: .12em; line-height: 1; color: var(--ember-deep); }
+.members { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; text-align: left; }
+.members li { display: flex; align-items: center; gap: 8px; background: #fbf2e4; border-radius: 12px; padding: 8px 12px; font-weight: 700; font-size: 14px; }
+.members li i { width: 10px; height: 10px; border-radius: 50%; background: var(--rc); flex: none; }
+.members li span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.members li em { font-style: normal; font-size: 12px; color: #7a6f8c; font-weight: 400; }
+.go {
+  font-family: var(--display); font-size: 24px; border: 0; border-radius: 18px; padding: 14px;
+  background: var(--ember-deep); color: var(--paper); cursor: pointer; box-shadow: 0 5px 0 #8f3115;
+}
+.go.alt { background: var(--violet); box-shadow: 0 5px 0 #352a78; font-size: 20px; padding: 12px; }
+.go:disabled { background: #c9bfb0; box-shadow: 0 5px 0 #a39887; cursor: default; }
+.go:active:not(:disabled) { transform: translateY(4px); box-shadow: 0 1px 0 #8f3115; }
+.go:focus-visible, .sub:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+.sub { background: none; border: 0; color: #6b5f86; font-family: var(--body); font-size: 14px; cursor: pointer; text-decoration: underline; padding: 4px; }
+.msg { font-size: 13px; color: var(--ember-deep); font-weight: 700; min-height: 1em; }
+.rank { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; text-align: left; }
+.rank li { display: grid; grid-template-columns: 28px auto 1fr auto; align-items: center; gap: 10px; background: #fbf2e4; border-radius: 14px; padding: 8px 12px; }
+.rank .pos { font-family: var(--display); font-size: 22px; color: #8a7f9c; }
+.rank li:first-child .pos { color: var(--ember-deep); }
+.rank .who { font-family: var(--display); font-size: 18px; background: var(--pc); border-radius: 8px; padding: 2px 8px 0; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank .why { font-size: 12px; color: #7a6f8c; min-width: 0; }
+.rank .sc { font-family: var(--display); font-size: 22px; font-variant-numeric: tabular-nums; }
+</style>
+
+<div class="arena" id="arena"></div>
+<div class="topbar">
+  <span class="timer" id="timer" hidden>60초</span>
+  <button id="btnMusic" type="button">음악 켬</button>
+  <button id="btnSound" type="button">소리 켬</button>
+  <button id="btnQuit" type="button" hidden>그만하기</button>
+</div>
+<div class="countdown" id="countdown" hidden>3</div>
+
+<div class="overlay" id="lobby">
+  <div class="card">
+    <h1>하늘 계단</h1>
+    <p>좌우로 꺾이는 같은 계단을 함께 오릅니다. 다음 칸이 보는 방향에 있으면 <b>오르기</b>, 반대쪽이면 <b>방향 바꾸기</b>. 제한 시간이 끝났을 때 가장 높이 있는 사람이 이깁니다. 헛디디거나 체력이 다 닳으면 그 높이에서 탈락합니다.</p>
+    <div class="items" id="itemList"></div>
+    <p class="note">공격 아이템을 밟으면 상대 모두에게 3초 카운트다운이 시작됩니다. 그 안에 방패를 쓰면 막습니다.</p>
+    <div class="seg-label">제한 시간</div>
+    <div class="seg" id="timeSeg"></div>
+    <div class="tabs">
+      <button class="tab" id="tabLocal" type="button" aria-pressed="true">같은 화면</button>
+      <button class="tab" id="tabOnline" type="button" aria-pressed="false">온라인</button>
+    </div>
+
+    <div id="paneLocal" style="display:grid;gap:14px">
+      <div class="slots" id="slots"></div>
+      <p class="note">왼쪽 조작은 방향 바꾸기, 오른쪽 조작은 오르기입니다. 브라우저는 여러 마우스를 하나의 커서로 합치기 때문에 마우스 플레이어는 1명입니다.</p>
+      <button class="go" id="btnStart" type="button">시작</button>
+    </div>
+
+    <div id="paneOnline" hidden style="display:grid;gap:12px">
+      <p id="onlineState" class="note">온라인 연결을 확인하는 중입니다.</p>
+      <div id="onlineJoin" hidden style="display:grid;gap:10px">
+        <div class="field"><label for="inNick">닉네임</label><input id="inNick" maxlength="8" autocomplete="off" placeholder="최대 8자"></div>
+        <div class="field"><label for="inCode">방 코드</label><input id="inCode" maxlength="4" autocomplete="off" autocapitalize="off" placeholder="친구에게 받은 4자리 코드"></div>
+        <div class="row2">
+          <button class="go alt" id="btnCreate" type="button">새 방 만들기</button>
+          <button class="go alt" id="btnJoin" type="button">입장</button>
+        </div>
+      </div>
+      <div id="onlineRoom" hidden style="display:grid;gap:10px">
+        <div class="seg-label">방 코드</div>
+        <div class="code" id="roomCode"></div>
+        <p class="note" id="roomNote">친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다.</p>
+        <ul class="members" id="members"></ul>
+        <button class="go" id="btnOnlineStart" type="button">모두 함께 시작</button>
+        <button class="sub" id="btnLeave" type="button">방 나가기</button>
+      </div>
+      <div class="msg" id="onlineMsg"></div>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="results" hidden>
+  <div class="card">
+    <h2 id="resTitle">결과</h2>
+    <ol class="rank" id="rank"></ol>
+    <button class="go" id="btnAgain" type="button">다시 하기</button>
+    <button class="sub" id="btnLobby" type="button">처음 화면으로</button>
+  </div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const SW = 52, SH = 28;          // step width / rise in px
+  const M_PER_STEP = 0.18;         // a stair riser is about 18 cm
+  const WARN = 3;                  // seconds between an attack landing and taking effect
+  const LIMITS = [30, 60, 90];
+
+  const SLOTS = [
+    { name: '1P', ctl: 'A / D, 방패 S', color: '#3fc1b0', keys: { KeyA: true, KeyD: false }, use: ['KeyS', 'KeyW'], useHint: 'S', tone: 0 },
+    { name: '2P', ctl: '← / →, 방패 ↑', color: '#ffcc4d', keys: { ArrowLeft: true, ArrowRight: false }, use: ['ArrowUp', 'ArrowDown'], useHint: '↑', tone: 3 },
+    { name: '3P', ctl: '마우스 왼쪽 / 오른쪽, 방패 휠', color: '#ff6b9a', mouse: true, useHint: '휠', tone: 5 },
+    { name: '4P', ctl: '화면 버튼 터치', color: '#8fd16a', touch: true, useHint: '버튼', tone: 7 },
+  ];
+  const ONLINE_COLORS = ['#3fc1b0', '#ffcc4d', '#ff6b9a', '#8fd16a', '#7fb4ff', '#ffa94d', '#c792ff', '#f0e6d6'];
+  const ITEMS = {
+    heal:   { name: '회복', color: '#5fd38a', kind: 'self', desc: '체력 회복' },
+    shield: { name: '방패', color: '#7fb4ff', kind: 'hold', desc: '들고 있다가 공격 막기' },
+    fog:    { name: '안개', color: '#b9bccf', kind: 'attack', dur: 4.5, desc: '상대 시야 가리기' },
+    freeze: { name: '얼음', color: '#8be3ff', kind: 'attack', dur: 2, desc: '상대 2초 멈춤' },
+    heavy:  { name: '무거운 발', color: '#ffa94d', kind: 'attack', dur: 5, desc: '상대 체력 2배 소모' },
+  };
+  const ATTACKS = ['fog', 'freeze', 'heavy'];
+
+  // ---------- per-viewer preferences ----------
+  const load = (k, d) => { try { const v = localStorage.getItem('sky-stairs-' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const save = (k, v) => { try { localStorage.setItem('sky-stairs-' + k, JSON.stringify(v)); } catch (e) {} };
+  let enabled = load('slots', [true, true, true, false]);
+  if (!Array.isArray(enabled) || enabled.length !== 4) enabled = [true, true, true, false];
+  enabled = enabled.map(Boolean);
+  let soundOn = load('sfx', true) !== false, musicOn = load('bgm', true) !== false;
+  let limit = load('limit', 60); if (!LIMITS.includes(limit)) limit = 60;
+  let nick = String(load('nick', '') || '').slice(0, 8);
+  const getBest = () => { const v = load('best', 0); return typeof v === 'number' ? v : 0; };
+
+  // ---------- course (same stairs and items for everyone in a round) ----------
+  let rng, steps, items, versus = false;
+  function mulberry32(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function newCourse(seed, vs) {
+    rng = mulberry32(seed); versus = vs;
+    steps = [0, 1]; items = [];
+    ensure(80);
+  }
+  function ensure(n) {
+    while (steps.length < n) {
+      const k = steps.length, prev = steps[k - 1] - steps[k - 2];
+      const p = Math.min(0.28 + k * 0.0006, 0.45);   // zigzag more often higher up
+      steps.push(steps[k - 1] + (rng() < p ? -prev : prev));
+      if (k >= 4 && rng() < (versus ? 0.22 : 0.1) && !items[k - 1]) {
+        const r = rng();
+        items[k] = !versus ? 'heal' : r < .22 ? 'heal' : r < .42 ? 'shield' : ATTACKS[Math.min(2, Math.floor((r - .42) / .58 * 3))];
+      }
+    }
+  }
+  const randSeed = () => (Math.random() * 2 ** 31) | 0;
+
+  // ---------- audio ----------
+  let ac = null;
+  function blip(freq, dur, type = 'triangle', vol = .06) {
+    if (!soundOn) return;
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      const o = ac.createOscillator(), g = ac.createGain();
+      o.type = type; o.frequency.value = freq;
+      g.gain.setValueAtTime(vol, ac.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + dur);
+      o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + dur);
+    } catch (e) {}
+  }
+  // music: original 4-bar loop (C - G - Am - F), synthesized live; tempo rises with the leader's height
+  const mid = m => 440 * Math.pow(2, (m - 69) / 12);
+  const CHORDS = [[48, 52, 55], [43, 47, 50], [45, 48, 52], [41, 45, 48]];
+  const MEL = [
+    [72,0,0,76, 0,0,79,0, 76,0,74,0, 72,0,0,0],
+    [74,0,0,79, 0,0,83,0, 81,0,79,0, 74,0,0,0],
+    [76,0,0,72, 0,0,69,0, 72,0,76,0, 79,0,0,0],
+    [77,0,76,0, 74,0,72,0, 74,0,0,76, 79,0,0,0],
+  ];
+  const music = { timer: null, next: 0, step: 0, out: null, noise: null };
+  function tone(type, f, t, dur, vol, f2, lp) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    let node = g;
+    if (lp) { const bq = ac.createBiquadFilter(); bq.type = 'lowpass'; bq.frequency.value = lp; g.connect(bq); node = bq; }
+    node.connect(music.out); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function noise(t, dur, vol, type, freq) {
+    const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain();
+    s.buffer = music.noise; f.type = type; f.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f).connect(g).connect(music.out); s.start(t); s.stop(t + dur + 0.02);
+  }
+  function bpm() {
+    if (phase !== 'play') return 124;
+    const top = players.reduce((m, p) => Math.max(m, p.idx), 0);
+    return 128 + Math.min(top, 400) * 0.08;
+  }
+  function playStep(st, t, d) {
+    const bar = st >> 4, i = st & 15, ch = CHORDS[bar];
+    if (i % 4 === 0) tone('sine', 150, t, 0.14, 0.9, 40);
+    if (i === 4 || i === 12) noise(t, 0.13, 0.35, 'bandpass', 1800);
+    if (i % 2 === 1) noise(t, 0.035, 0.12, 'highpass', 7000);
+    if (i % 2 === 0) tone('square', mid(ch[0] + (i % 4 === 2 ? 12 : 0)), t, d * 1.6, 0.16, 0, 700);
+    tone('triangle', mid(ch[[0, 1, 2, 1][i % 4]] + 24), t, d * 0.9, 0.07);
+    if (MEL[bar][i]) tone('square', mid(MEL[bar][i]), t, d * 2.6, 0.05, 0, 2600);
+  }
+  function schedule() {
+    const d = 60 / bpm() / 4;
+    if (music.next < ac.currentTime) music.next = ac.currentTime + 0.02;
+    while (music.next < ac.currentTime + 0.12) {
+      playStep(music.step, music.next, d);
+      music.next += d; music.step = (music.step + 1) % 64;
+    }
+  }
+  function startMusic() {
+    if (!musicOn || music.timer) return;
+    try {
+      ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+      if (ac.state === 'suspended') ac.resume();
+      if (!music.noise) {
+        const b = ac.createBuffer(1, ac.sampleRate, ac.sampleRate), ch = b.getChannelData(0);
+        for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+        music.noise = b;
+      }
+      music.out = ac.createGain(); music.out.gain.value = 0.13; music.out.connect(ac.destination);
+      music.next = ac.currentTime + 0.06; music.step = 0;
+      music.timer = setInterval(schedule, 25);
+    } catch (e) {}
+  }
+  function stopMusic() {
+    if (!music.timer) return;
+    clearInterval(music.timer); music.timer = null;
+    const out = music.out;
+    try { out.gain.setTargetAtTime(0, ac.currentTime, 0.08); setTimeout(() => out.disconnect(), 600); } catch (e) {}
+  }
+
+  // ---------- game state ----------
+  let mode = 'local';            // 'local' | 'online'
+  let phase = 'lobby';           // 'lobby' | 'count' | 'play' | 'end'
+  let players = [], roundLimit = 60, roundEndAt = 0, roundLeft = 0, clock = 0;
+  let countTimer = null, endTimer = null;
+
+  function buildLanes(defs) {
+    const arena = $('arena');
+    arena.innerHTML = '';
+    players = defs.map(def => {
+      const el = document.createElement('section');
+      el.className = 'lane'; el.style.setProperty('--pc', def.color);
+      el.innerHTML = `
+        <canvas></canvas>
+        <div class="lhud">
+          <div class="lrow"><span class="chip"></span><span class="ctl"></span></div>
+          <div class="lrow top"><div class="lscore">0</div><div class="rivals"></div></div>
+          <div class="gauge"><i></i></div>
+          <div class="fxs irow"></div>
+        </div>
+        <div class="toast"></div>
+        ${def.touch ? `<div class="lctl"><button class="lbtn t" type="button">방향 바꾸기</button><button class="lbtn s" type="button">방패</button><button class="lbtn c" type="button">오르기</button></div>` : ''}
+        <div class="lres" hidden></div>`;
+      el.querySelector('.chip').textContent = def.name;
+      el.querySelector('.ctl').textContent = def.ctl;
+      arena.appendChild(el);
+      const cv = el.querySelector('canvas');
+      const p = { slot: def, el, cv, ctx: cv.getContext('2d'), W: 0, H: 0,
+        scoreEl: el.querySelector('.lscore'), gaugeEl: el.querySelector('.gauge'), fillEl: el.querySelector('.gauge i'),
+        resEl: el.querySelector('.lres'), fxEl: el.querySelector('.fxs'), toastEl: el.querySelector('.toast'),
+        rivalsEl: el.querySelector('.rivals'), shieldBtn: el.querySelector('.lbtn.s') };
+      if (def.touch) {
+        const [bt, bs, bc] = el.querySelectorAll('.lbtn');
+        const bind = (b, fn) => b.addEventListener('pointerdown', e => { e.preventDefault(); lastTouch = performance.now(); flash(b); fn(); });
+        bind(bt, () => act(p, true)); bind(bc, () => act(p, false)); bind(bs, () => useShield(p));
+      }
+      return p;
+    });
+    layout();
+  }
+  function layout() {
+    const n = players.length || 1;
+    const narrow = innerWidth < 700 && n > 2;
+    $('arena').style.gridTemplateColumns = `repeat(${narrow ? 2 : n}, minmax(0, 1fr))`;
+    $('arena').style.gridTemplateRows = narrow ? `repeat(${Math.ceil(n / 2)}, minmax(0, 1fr))` : 'minmax(0, 1fr)';
+    requestAnimationFrame(sizeCanvases);
+  }
+  function sizeCanvases() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    for (const p of players) {
+      const r = p.cv.getBoundingClientRect();
+      p.W = r.width; p.H = r.height;
+      p.cv.width = Math.max(1, r.width * dpr); p.cv.height = Math.max(1, r.height * dpr);
+      p.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+  }
+  addEventListener('resize', layout);
+
+  function resetPlayer(p) {
+    Object.assign(p, { idx: 0, facing: 1, gauge: 1, state: 'wait', px: 0, py: 0, hop: 0, fallV: 0, shake: 0, camX: 0, camY: 0,
+      reachedAt: 0, why: '', picked: new Set(), fx: { fog: 0, freeze: 0, heavy: 0 }, shield: false, pending: [], fxKey: '', toastT: 0 });
+    p.scoreEl.textContent = '0'; p.resEl.hidden = true; p.toastEl.style.opacity = 0;
+    renderShield(p);
+  }
+
+  // ---------- actions ----------
+  function act(p, turn) {
+    if (!p || p.state !== 'play') return;
+    if (p.fx.freeze > 0) { blip(180, .05, 'square', .03); return; }   // 얼음: inputs ignored, stamina paused
+    if (turn) p.facing = -p.facing;
+    const need = steps[p.idx + 1] - steps[p.idx];
+    if (need === p.facing) {
+      p.idx++; ensure(p.idx + 80);
+      p.gauge = Math.min(1, p.gauge + 0.11);
+      p.hop = 1; p.reachedAt = clock;
+      p.scoreEl.textContent = p.idx;
+      blip(330 * Math.pow(2, (p.slot.tone + (p.idx % 5) * 2) / 12), .07);
+      if (p.idx % 50 === 0) blip(880, .25, 'sine', .08);
+      const it = items[p.idx];
+      if (it && !p.picked.has(p.idx)) { p.picked.add(p.idx); pickup(p, it); }
+      if (p.online) setP({ idx: p.idx, rt: Math.round(clock * 1000) });
+    } else fail(p, 'miss');
+  }
+  function toast(p, msg) { p.toastEl.textContent = msg; p.toastEl.style.opacity = 1; p.toastT = 1.6; }
+  function renderShield(p) {
+    if (!p.shieldBtn) return;
+    p.shieldBtn.classList.toggle('has', !!p.shield);
+    p.shieldBtn.classList.toggle('urgent', !!p.shield && p.pending && p.pending.length > 0);
+  }
+  function pickup(p, key) {
+    const it = ITEMS[key];
+    blip(990, .12, 'sine', .07);
+    if (key === 'heal') { p.gauge = Math.min(1, p.gauge + 0.35); toast(p, '체력 회복'); }
+    else if (key === 'shield') {
+      if (p.shield) toast(p, '방패는 하나만 들 수 있어요');
+      else { p.shield = true; toast(p, `방패 획득 (${p.slot.useHint})`); }
+    } else launch(p, key);
+    renderShield(p);
+  }
+  function launch(p, key) {
+    const it = ITEMS[key];
+    blip(220, .25, 'square', .05);
+    if (mode === 'online') {
+      online.atkCount++;
+      setP({ atk: { r: online.round, k: online.atkCount, t: key } });
+      const others = online.peers.filter(q => !q.sameTab && q.presence && q.presence.rd === online.round && q.presence.st === 'play');
+      toast(p, others.length ? `${it.name}! 상대에게 보냈어요` : '맞을 상대가 없어요');
+      return;
+    }
+    const targets = players.filter(q => q !== p && q.state === 'play');
+    toast(p, targets.length ? `${it.name}! 상대에게 보냈어요` : '맞을 상대가 없어요');
+    for (const q of targets) incoming(q, key, p.slot.name);
+  }
+  function incoming(p, key, from) {
+    if (p.state !== 'play') return;
+    p.pending.push({ t: key, left: WARN, from });
+    toast(p, `${from}: ${ITEMS[key].name} 공격! ${p.shield ? '방패로 막으세요' : '방패가 없어요'}`);
+    blip(520, .1, 'square', .05);
+    renderShield(p);
+  }
+  function useShield(p) {
+    if (!p || p.state !== 'play') return;
+    if (!p.shield) { toast(p, '방패가 없어요'); blip(180, .05, 'square', .03); return; }
+    if (!p.pending.length) { toast(p, '막을 공격이 없어요'); return; }
+    let k = 0;
+    p.pending.forEach((a, i) => { if (a.left < p.pending[k].left) k = i; });
+    const [a] = p.pending.splice(k, 1);
+    p.shield = false;
+    toast(p, `방어 성공! ${ITEMS[a.t].name}을 막았어요`.replace('안개을', '안개를'));
+    blip(1200, .18, 'sine', .08);
+    renderShield(p);
+  }
+  function fail(p, why) {
+    p.state = 'fall'; p.why = why; p.fallV = -4; p.shake = reduced ? 0 : 10;
+    p.pending = []; renderShield(p);
+    blip(160, .35, 'sawtooth', .05);
+    if (p.online) setP({ idx: p.idx, st: 'out' });
+    setTimeout(() => {
+      if (p.state !== 'fall') return;
+      p.state = 'out';
+      showLaneResult(p, why === 'time' ? '탈락: 체력이 다 닳았어요' : '탈락: 발을 헛디뎠어요');
+      if (mode === 'local' && phase === 'play' && players.every(q => q.state === 'out')) endRound();
+    }, 700);
+  }
+  function showLaneResult(p, sub) {
+    p.resEl.innerHTML = '';
+    const d = document.createElement('div'); d.textContent = `${p.idx}층`;
+    const s = document.createElement('small'); s.textContent = sub;
+    d.appendChild(s); p.resEl.appendChild(d); p.resEl.hidden = false;
+  }
+
+  // ---------- round flow ----------
+  function runCountdown(lim) {
+    clearTimeout(endTimer); clearInterval(countTimer);
+    roundLimit = lim; roundLeft = lim; clock = 0;
+    $('lobby').hidden = true; $('results').hidden = true; $('btnQuit').hidden = false;
+    $('timer').hidden = false; $('timer').textContent = lim + '초'; $('timer').classList.remove('low');
+    startMusic();
+    phase = 'count';
+    let n = 3; $('countdown').textContent = n; $('countdown').hidden = false; blip(440, .12, 'sine');
+    countTimer = setInterval(() => {
+      n--;
+      if (n > 0) { $('countdown').textContent = n; blip(440, .12, 'sine'); return; }
+      clearInterval(countTimer);
+      $('countdown').textContent = '출발!'; blip(880, .2, 'sine');
+      setTimeout(() => { if (phase === 'play') $('countdown').hidden = true; }, 500);
+      phase = 'play'; clock = 0;
+      roundEndAt = performance.now() + lim * 1000;   // wall clock, so a backgrounded tab still ends on time
+      players.forEach(p => { p.state = 'play'; });
+    }, 700);
+  }
+  function endRound() {
+    if (phase !== 'play') return;
+    phase = 'end'; roundLeft = 0;
+    $('countdown').textContent = '끝!'; $('countdown').hidden = false;
+    setTimeout(() => { $('countdown').hidden = true; }, 900);
+    blip(660, .3, 'sine', .08);
+    for (const p of players) {
+      if (p.state === 'play') { p.state = 'end'; p.pending = []; renderShield(p); showLaneResult(p, '시간 종료'); }
+    }
+    if (mode === 'online' && online.me) setP({ idx: online.me.idx, st: online.me.state === 'end' ? 'end' : 'out', rt: Math.round(online.me.reachedAt * 1000) });
+    clearTimeout(endTimer);
+    endTimer = setTimeout(showResults, mode === 'online' ? 1500 : 900);
+  }
+  function showResults() {
+    let rows;
+    if (mode === 'online') {
+      const me = online.me;
+      rows = [{ name: (nick || '나') + ' (나)', color: me.slot.color, idx: me.idx, rt: me.reachedAt * 1000, out: me.state !== 'end' }];
+      for (const q of online.peers) {
+        const pr = q.presence || {};
+        if (q.sameTab || pr.rd !== online.round) continue;
+        rows.push({ name: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.idx | 0), rt: +pr.rt || 0, out: pr.st === 'out' });
+      }
+    } else {
+      rows = players.map(p => ({ name: p.slot.name, color: p.slot.color, idx: p.idx, rt: p.reachedAt, out: p.state !== 'end' }));
+    }
+    rows.sort((a, b) => b.idx - a.idx || a.rt - b.rt);
+    const top = rows[0];
+    const best = getBest(), myTop = mode === 'online' ? online.me.idx : top.idx;
+    const newBest = myTop > best; if (newBest) save('best', myTop);
+    const tie = rows[1] && rows[1].idx === top.idx && rows[1].rt === top.rt;
+    $('resTitle').textContent = rows.length === 1 ? `${top.idx}층` : tie ? '무승부' : `${top.name} 승리`;
+    const ol = $('rank'); ol.innerHTML = '';
+    let pos = 0, prev = null;
+    const addRow = (posTxt, color, name, why, sc) => {
+      const li = document.createElement('li'); li.style.setProperty('--pc', color);
+      const a = document.createElement('span'); a.className = 'pos'; a.textContent = posTxt;
+      const b = document.createElement('span'); b.className = 'who'; b.textContent = name;
+      const c = document.createElement('span'); c.className = 'why'; c.textContent = why;
+      const d = document.createElement('span'); d.className = 'sc'; d.textContent = sc;
+      li.append(a, b, c, d); ol.appendChild(li);
+    };
+    rows.forEach((r, k) => {
+      if (!prev || r.idx !== prev.idx || r.rt !== prev.rt) pos = k + 1;
+      prev = r;
+      addRow(String(pos), r.color, r.name, `${r.out ? '탈락' : '완주'}, ${(r.idx * M_PER_STEP).toFixed(1)} m`, `${r.idx}층`);
+    });
+    addRow('', '#efe4d3', '최고', newBest ? '새 기록' : '이 기기 기록', `${getBest()}층`);
+    $('btnLobby').textContent = mode === 'online' ? '대기실로' : '처음 화면으로';
+    $('results').hidden = false; $('btnQuit').hidden = true; $('timer').hidden = true;
+    $('btnAgain').focus();
+  }
+  function startLocal() {
+    mode = 'local';
+    buildLanes(SLOTS.filter((s, i) => enabled[i]));
+    newCourse(randSeed(), players.length > 1);
+    players.forEach(resetPlayer);
+    runCountdown(limit);
+  }
+  function toLobby() {
+    clearTimeout(endTimer); clearInterval(countTimer);
+    phase = 'lobby'; $('countdown').hidden = true; $('timer').hidden = true; stopMusic();
+    $('results').hidden = true; $('lobby').hidden = false; $('btnQuit').hidden = true;
+    players = []; $('arena').innerHTML = '';
+    if (mode === 'online') { online.round = null; online.me = null; setP({ rd: null, st: null, atk: null }); }
+    renderLobby();
+  }
+
+  // ---------- online transport without Claude: WebRTC through PeerJS's free public signaling server ----------
+  // The room creator's phone is the hub: it keeps everyone's presence and re-broadcasts the whole set.
+  function peerjsRoom() {
+    if (typeof window.Peer !== 'function' || typeof window.RTCPeerConnection !== 'function') return null;
+    const PREFIX = 'sky-stairs-v1-';
+    const join = (code, create) => new Promise((resolve, reject) => {
+      const handlers = [], errHandlers = [], conns = new Map();
+      let peers = new Map(), myId = null, mine = {}, hostConn = null, closed = false, settled = false, sendTimer = null;
+      const snapshot = () => [...peers].map(([id, presence]) => ({ peer: id, sameTab: id === myId, isMe: id === myId, presence }));
+      const fire = () => { const ps = snapshot(); handlers.forEach(h => h({ peers: ps, joined: [], left: [], updated: [] })); };
+      const broadcast = () => { const all = Object.fromEntries(peers); for (const c of conns.values()) if (c.open) c.send({ t: 'all', all }); };
+      const peer = create ? new window.Peer(PREFIX + code) : new window.Peer();
+      const drop = msg => { if (closed) return; closed = true; errHandlers.forEach(f => f({ code: 'upstream_error', message: msg })); try { peer.destroy(); } catch (e) {} };
+      const api = {
+        p2p: true,
+        peers: snapshot,
+        onPeers(h, onErr) { handlers.push(h); if (onErr) errHandlers.push(onErr); setTimeout(() => h({ peers: snapshot(), joined: [], left: [], updated: [] }), 0); return () => {}; },
+        presence(patch) {
+          mine = { ...mine };
+          for (const k in patch) { if (patch[k] === null) delete mine[k]; else mine[k] = JSON.parse(JSON.stringify(patch[k])); }
+          peers.set(myId, mine); fire();
+          clearTimeout(sendTimer);
+          sendTimer = setTimeout(() => { if (create) broadcast(); else if (hostConn && hostConn.open) hostConn.send({ t: 'p', p: mine }); }, 30);
+          return Promise.resolve();
+        },
+        leave() { closed = true; try { peer.destroy(); } catch (e) {} return Promise.resolve(); },
+      };
+      const done = (err) => { if (settled) return; settled = true; clearTimeout(timer); if (err) { reject(err); try { peer.destroy(); } catch (e) {} } else resolve(api); };
+      const timer = setTimeout(() => done({ type: 'timeout' }), 15000);
+      peer.on('open', id => {
+        myId = id; peers.set(myId, mine);
+        if (create) {
+          peer.on('connection', c => {
+            c.on('open', () => { conns.set(c.peer, c); broadcast(); });
+            c.on('data', d => { if (d && d.t === 'p' && d.p && typeof d.p === 'object') { conns.set(c.peer, c); peers.set(c.peer, d.p); fire(); broadcast(); } });
+            c.on('close', () => { conns.delete(c.peer); peers.delete(c.peer); fire(); broadcast(); });
+          });
+          done();
+        } else {
+          hostConn = peer.connect(PREFIX + code, { reliable: true });
+          hostConn.on('open', () => { hostConn.send({ t: 'p', p: mine }); done(); });
+          hostConn.on('data', d => {
+            if (!d || d.t !== 'all' || !d.all || typeof d.all !== 'object') return;
+            const m = new Map(Object.entries(d.all)); m.set(myId, mine); peers = m; fire();
+          });
+          hostConn.on('close', () => drop('host left'));
+        }
+      });
+      peer.on('error', e => { if (!settled) done(e); });
+    });
+    return { p2p: true, join };
+  }
+
+  // ---------- online (one phone = one player; state travels as room presence) ----------
+  const online = { room: null, nr: null, code: '', peers: [], seen: new Set(), round: null, me: null, lastAtk: {}, atkCount: 0, ready: false };
+  const cleanName = s => (typeof s === 'string' && s.trim() ? s.trim().slice(0, 8) : '이름 없음');
+  function setP(patch) { if (online.nr) online.nr.presence(patch).catch(() => {}); }
+  function myColorIdx() {
+    const labels = online.peers.map(q => q.peer).sort();
+    const mine = online.peers.find(q => q.sameTab);
+    const i = mine ? labels.indexOf(mine.peer) : 0;
+    return Math.max(0, i) % ONLINE_COLORS.length;
+  }
+  const newCode = () => Array.from({ length: 4 }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[Math.floor(Math.random() * 31)]).join('');
+  async function joinRoom(code, create) {
+    $('onlineMsg').textContent = '';
+    nick = $('inNick').value.trim().slice(0, 8); save('nick', nick);
+    if (!nick) { $('onlineMsg').textContent = '닉네임을 입력하세요.'; $('inNick').focus(); return; }
+    if (!/^[a-z0-9]{4}$/.test(code)) { $('onlineMsg').textContent = '방 코드는 영문 소문자와 숫자 4자리입니다.'; $('inCode').focus(); return; }
+    $('btnCreate').disabled = $('btnJoin').disabled = true;
+    $('onlineMsg').textContent = create ? '방을 만드는 중...' : '방에 들어가는 중...';
+    try {
+      if (online.room.p2p) {
+        let tries = 0;
+        for (;;) {
+          try { online.nr = await online.room.join(code, create); break; }
+          catch (e) { if (create && e && e.type === 'unavailable-id' && ++tries < 4) { code = newCode(); continue; } throw e; }
+        }
+      } else online.nr = await online.room.join('stairs-' + code);
+      online.code = code; online.peers = online.nr.peers();
+      online.nr.onPeers(onPeers, () => {
+        online.nr = null; online.peers = [];
+        const msg = online.room.p2p ? '방을 만든 사람이 나가서 방이 닫혔어요.' : '연결이 끊겼어요. 다시 입장해 주세요.';
+        if (phase === 'lobby') $('onlineMsg').textContent = msg; else if (online.me) toast(online.me, msg);
+        renderLobby();
+      });
+      setP({ n: nick, rd: null, st: null, atk: null, go: null });
+      $('onlineMsg').textContent = '';
+    } catch (e) {
+      const t = e && e.type;
+      $('onlineMsg').textContent =
+        t === 'peer-unavailable' ? '그 코드의 방을 찾을 수 없어요. 코드를 확인해 주세요.' :
+        t === 'browser-incompatible' ? '이 브라우저는 온라인 대전을 지원하지 않아요.' :
+        t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'timeout' ? '연결 서버에 닿지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.' :
+        '방에 들어가지 못했어요. 잠시 뒤 다시 시도해 주세요.';
+    } finally { $('btnCreate').disabled = $('btnJoin').disabled = false; }
+    renderLobby();
+  }
+  async function leaveRoom() {
+    const nr = online.nr; online.nr = null; online.peers = []; online.code = '';
+    if (nr) { try { await nr.leave(); } catch (e) {} }
+    renderLobby();
+  }
+  function onPeers(change) {
+    online.peers = change.peers;
+    for (const q of change.peers) {
+      if (q.sameTab) continue;
+      const pr = q.presence || {};
+      // someone pressed start
+      const go = pr.go;
+      if (go && typeof go.r === 'string' && !online.seen.has(go.r)) {
+        online.seen.add(go.r);
+        const fresh = Math.abs(Date.now() - (+go.at || 0)) < 8000;
+        const idle = phase === 'lobby' && lobbyTab === 'online' || (mode === 'online' && phase === 'end');
+        if (fresh && idle && LIMITS.includes(go.lim) && Number.isFinite(go.seed)) beginOnline({ r: go.r.slice(0, 24), seed: go.seed | 0, lim: go.lim });
+      }
+      // someone threw an attack at the room
+      const me = online.me, atk = pr.atk;
+      if (me && online.round && pr.rd === online.round && atk && atk.r === online.round && ATTACKS.includes(atk.t)) {
+        const k = +atk.k || 0;
+        if (k > (online.lastAtk[q.peer] || 0)) { online.lastAtk[q.peer] = k; incoming(me, atk.t, cleanName(pr.n)); }
+      }
+    }
+    if (phase === 'lobby') renderMembers();
+    renderRivals();
+  }
+  function startOnline() {
+    if (!online.nr) return;
+    const go = { r: Math.random().toString(36).slice(2, 10), seed: randSeed(), lim: limit, at: Date.now() };
+    online.seen.add(go.r);
+    setP({ go });
+    beginOnline(go);
+  }
+  function beginOnline(go) {
+    clearTimeout(endTimer);
+    mode = 'online'; online.round = go.r; online.lastAtk = {}; online.atkCount = 0;
+    const c = myColorIdx();
+    buildLanes([{ name: nick || '나', ctl: '버튼, 또는 A / D, 방패 S', color: ONLINE_COLORS[c], tone: c, touch: true, useHint: '방패 버튼' }]);
+    online.me = players[0]; online.me.online = true;
+    const others = online.peers.filter(q => !q.sameTab).length;
+    newCourse(go.seed, others > 0);
+    resetPlayer(online.me);
+    setP({ n: nick, c, rd: go.r, idx: 0, st: 'play', rt: 0, atk: null });
+    renderRivals();
+    runCountdown(go.lim);
+  }
+  function renderRivals() {
+    const me = online.me;
+    if (!me || mode !== 'online') return;
+    const rows = [{ name: '나', color: me.slot.color, idx: me.idx, out: me.state === 'out' || me.state === 'fall', me: true }];
+    for (const q of online.peers) {
+      const pr = q.presence || {};
+      if (q.sameTab || pr.rd !== online.round) continue;
+      rows.push({ name: cleanName(pr.n), color: ONLINE_COLORS[(pr.c | 0) % 8], idx: Math.max(0, pr.idx | 0), out: pr.st === 'out' });
+    }
+    rows.sort((a, b) => b.idx - a.idx);
+    const box = me.rivalsEl; box.innerHTML = '';
+    if (rows.length < 2) return;
+    for (const r of rows.slice(0, 8)) {
+      const d = document.createElement('div'); d.className = 'rival' + (r.out ? ' out' : '') + (r.me ? ' me' : '');
+      d.style.setProperty('--rc', r.color);
+      const i = document.createElement('i'), s = document.createElement('span'), b = document.createElement('b');
+      s.textContent = r.name; b.textContent = r.idx + '층';
+      d.append(i, s, b); box.appendChild(d);
+    }
+  }
+
+  // ---------- lobby ----------
+  let lobbyTab = 'local';
+  function renderLobby() {
+    // time limit
+    const seg = $('timeSeg'); seg.innerHTML = '';
+    LIMITS.forEach(s => {
+      const b = document.createElement('button'); b.type = 'button'; b.id = 'lim' + s;
+      b.textContent = s + '초'; b.setAttribute('aria-pressed', String(s === limit));
+      b.addEventListener('click', () => { limit = s; save('limit', s); renderLobby(); $('lim' + s).focus(); });
+      seg.appendChild(b);
+    });
+    $('tabLocal').setAttribute('aria-pressed', String(lobbyTab === 'local'));
+    $('tabOnline').setAttribute('aria-pressed', String(lobbyTab === 'online'));
+    $('paneLocal').hidden = lobbyTab !== 'local';
+    $('paneOnline').hidden = lobbyTab !== 'online';
+    // local slots
+    $('slots').innerHTML = '';
+    SLOTS.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'slot'; b.id = 'slot' + i;
+      b.style.setProperty('--pc', s.color);
+      b.setAttribute('aria-pressed', String(enabled[i]));
+      b.innerHTML = `<b>${s.name}<span>${enabled[i] ? '참가' : '쉬기'}</span></b><small>${s.ctl}</small>`;
+      b.addEventListener('click', () => { enabled[i] = !enabled[i]; save('slots', enabled); renderLobby(); $('slot' + i).focus(); });
+      $('slots').appendChild(b);
+    });
+    $('btnStart').disabled = !enabled.some(Boolean);
+    // online
+    if (!online.ready) { $('onlineState').hidden = false; $('onlineState').textContent = '온라인 연결을 확인하는 중입니다.'; $('onlineJoin').hidden = $('onlineRoom').hidden = true; }
+    else if (!online.room) {
+      $('onlineState').hidden = false;
+      $('onlineState').textContent = '이 브라우저에서는 온라인 대전을 쓸 수 없어요. 같은 화면 모드로 즐겨 주세요.';
+      $('onlineJoin').hidden = $('onlineRoom').hidden = true;
+    } else {
+      $('onlineState').hidden = true;
+      $('onlineJoin').hidden = !!online.nr; $('onlineRoom').hidden = !online.nr;
+      if (document.activeElement !== $('inNick')) $('inNick').value = nick;
+      $('roomCode').textContent = online.code.toUpperCase();
+      $('roomNote').textContent = online.room.p2p
+        ? '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다. 방을 만든 사람이 나가면 방이 닫혀요.'
+        : '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다.';
+      renderMembers();
+    }
+  }
+  function renderMembers() {
+    if (!online.nr) return;
+    const ul = $('members'); ul.innerHTML = '';
+    const sorted = [...online.peers].sort((a, b) => (a.peer < b.peer ? -1 : 1));
+    let busy = false;
+    sorted.forEach((q, i) => {
+      const pr = q.presence || {};
+      const li = document.createElement('li'); li.style.setProperty('--rc', ONLINE_COLORS[i % 8]);
+      const dot = document.createElement('i'), s = document.createElement('span'), em = document.createElement('em');
+      s.textContent = q.sameTab ? `${nick || '나'} (나)` : cleanName(pr.n);
+      const playing = pr.rd && pr.st === 'play';
+      if (playing && !q.sameTab) busy = true;
+      em.textContent = playing ? '게임 중' : '대기';
+      li.append(dot, s, em); ul.appendChild(li);
+    });
+    $('btnOnlineStart').disabled = busy;
+    $('btnOnlineStart').textContent = busy ? '진행 중인 판이 끝나면 시작' : `모두 함께 시작 (${sorted.length}명)`;
+  }
+
+  // ---------- input ----------
+  let lastTouch = -1e9;
+  function flash(b) { b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 90); }
+  const playing = () => phase === 'play' || phase === 'count';
+  addEventListener('keydown', e => {
+    if (!playing() || e.repeat || e.target.closest('input')) return;
+    const c = e.code;
+    if (mode === 'online') {
+      const p = online.me;
+      if (c === 'KeyA' || c === 'ArrowLeft') { e.preventDefault(); act(p, true); }
+      else if (c === 'KeyD' || c === 'ArrowRight') { e.preventDefault(); act(p, false); }
+      else if (['KeyS', 'KeyW', 'ArrowUp', 'ArrowDown'].includes(c)) { e.preventDefault(); useShield(p); }
+      return;
+    }
+    const p = players.find(q => q.slot.keys && c in q.slot.keys);
+    if (p) { e.preventDefault(); act(p, p.slot.keys[c]); return; }
+    const u = players.find(q => q.slot.use && q.slot.use.includes(c));
+    if (u) { e.preventDefault(); useShield(u); }
+  });
+  const mousePlayer = () => mode === 'online' ? online.me : players.find(q => q.slot.mouse);
+  addEventListener('touchstart', () => { lastTouch = performance.now(); }, { passive: true });
+  addEventListener('mousedown', e => {
+    if (!playing() || performance.now() - lastTouch < 800) return;   // ignore mouse events emulated from touch
+    if (e.target.closest('.overlay, .topbar, .lbtn')) return;
+    const p = mousePlayer(); if (!p) return;
+    if (e.button === 0) { e.preventDefault(); act(p, true); }
+    else if (e.button === 2) { e.preventDefault(); act(p, false); }
+    else if (e.button === 1) { e.preventDefault(); useShield(p); }
+  });
+  let lastWheel = 0;
+  addEventListener('wheel', e => {
+    if (!playing()) return;
+    e.preventDefault();
+    const p = mousePlayer();
+    if (!p || performance.now() - lastWheel < 300) return;
+    lastWheel = performance.now(); useShield(p);
+  }, { passive: false });
+  addEventListener('contextmenu', e => { if (phase !== 'lobby') e.preventDefault(); });
+
+  $('btnStart').addEventListener('click', startLocal);
+  $('btnAgain').addEventListener('click', () => { if (mode === 'online') { if (online.nr) startOnline(); else toLobby(); } else startLocal(); });
+  $('btnLobby').addEventListener('click', toLobby);
+  $('btnQuit').addEventListener('click', toLobby);
+  $('tabLocal').addEventListener('click', () => { lobbyTab = 'local'; renderLobby(); });
+  $('tabOnline').addEventListener('click', () => { lobbyTab = 'online'; renderLobby(); });
+  $('btnCreate').addEventListener('click', () => joinRoom(newCode(), true));
+  $('btnJoin').addEventListener('click', () => joinRoom($('inCode').value.trim().toLowerCase(), false));
+  $('inCode').addEventListener('keydown', e => { if (e.key === 'Enter') joinRoom($('inCode').value.trim().toLowerCase(), false); });
+  $('btnOnlineStart').addEventListener('click', startOnline);
+  $('btnLeave').addEventListener('click', leaveRoom);
+  $('btnSound').addEventListener('click', () => { soundOn = !soundOn; save('sfx', soundOn); syncToggles(); });
+  $('btnMusic').addEventListener('click', () => {
+    musicOn = !musicOn; save('bgm', musicOn); syncToggles();
+    if (!musicOn) stopMusic(); else if (phase !== 'lobby') startMusic();
+  });
+  function syncToggles() {
+    $('btnSound').textContent = soundOn ? '소리 켬' : '소리 끔';
+    $('btnMusic').textContent = musicOn ? '음악 켬' : '음악 끔';
+  }
+
+  // ---------- drawing ----------
+  const SKY = [
+    [0,    [255, 158, 120], [255, 214, 165]],
+    [120,  [116, 92, 190],  [255, 150, 140]],
+    [300,  [36, 40, 110],   [92, 78, 170]],
+    [600,  [10, 10, 40],    [30, 30, 90]],
+    [1000, [2, 2, 12],      [14, 12, 48]],
+  ];
+  const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+  function skyAt(alt) {
+    for (let i = 0; i < SKY.length - 1; i++) {
+      const [s0, t0, b0] = SKY[i], [s1, t1, b1] = SKY[i + 1];
+      if (alt <= s1) { const t = (alt - s0) / (s1 - s0); return [mix(t0, t1, t), mix(b0, b1, t)]; }
+    }
+    const l = SKY[SKY.length - 1]; return [l[1], l[2]];
+  }
+  const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+  const stars = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.4 + .3, t: Math.random() * 6 }));
+  const clouds = Array.from({ length: 7 }, (_, i) => ({ x: Math.random(), alt: 6 + i * 22 + Math.random() * 10, s: .5 + Math.random() * .7, v: (Math.random() * .5 + .2) * (Math.random() < .5 ? -1 : 1) }));
+
+  function rr(ctx, x, y, w, h, r) {
+    ctx.beginPath(); ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+
+  let last = performance.now(), time = 0;
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05); last = now; time += dt;
+    if (phase === 'play') {
+      clock += dt;
+      roundLeft = Math.max(0, (roundEndAt - now) / 1000);
+      $('timer').textContent = Math.ceil(roundLeft) + '초';
+      $('timer').classList.toggle('low', roundLeft <= 10);
+      if (roundLeft <= 0) endRound();
+    }
+    for (const p of players) { update(p, dt); draw(p); }
+    requestAnimationFrame(frame);
+  }
+  document.addEventListener('visibilitychange', () => {
+    last = performance.now();
+    try { if (ac) document.hidden ? ac.suspend() : ac.resume(); } catch (e) {}
+  });
+
+  function update(p, dt) {
+    if (p.state === 'play' && p.fx.freeze <= 0) {   // stamina is paused while frozen
+      p.gauge -= Math.min(0.18 + p.idx * 0.0016, 0.9) * (p.fx.heavy > 0 ? 2 : 1) * dt;
+      if (p.gauge <= 0) { p.gauge = 0; fail(p, 'time'); }
+    }
+    for (const k in p.fx) p.fx[k] = Math.max(0, p.fx[k] - dt);
+    if (p.state === 'play' && p.pending.length) {
+      for (const a of p.pending) {
+        const before = Math.ceil(a.left);
+        a.left -= dt;
+        if (a.left > 0 && Math.ceil(a.left) !== before) blip(660, .06, 'sine', .05);
+      }
+      const due = p.pending.filter(a => a.left <= 0);
+      if (due.length) {
+        p.pending = p.pending.filter(a => a.left > 0);
+        for (const a of due) { p.fx[a.t] = ITEMS[a.t].dur; toast(p, `${a.from}의 ${ITEMS[a.t].name}!`); }
+        p.shake = reduced ? 0 : 6; blip(300, .2, 'square', .05);
+        renderShield(p);
+      }
+    }
+    if (p.state !== 'play') { p.fx.fog = p.fx.freeze = p.fx.heavy = 0; }
+    const parts = [];
+    if (p.shield) parts.push([`방패 보유 (${p.slot.useHint})`, ITEMS.shield.color, '']);
+    for (const a of p.pending) parts.push([`${ITEMS[a.t].name}까지 ${Math.ceil(a.left)}`, ITEMS[a.t].color, 'warn']);
+    for (const k of ATTACKS) if (p.fx[k] > 0) parts.push([`${ITEMS[k].name} ${Math.ceil(p.fx[k])}`, ITEMS[k].color, '']);
+    const key = parts.map(f => f[0]).join('|');
+    if (key !== p.fxKey) {
+      p.fxKey = key; p.fxEl.innerHTML = '';
+      for (const [txt, col, cls] of parts) { const s = document.createElement('span'); s.className = 'fx ' + cls; s.style.setProperty('--ic', col); s.textContent = txt; p.fxEl.appendChild(s); }
+    }
+    if (p.toastT > 0) { p.toastT -= dt; if (p.toastT <= 0) p.toastEl.style.opacity = 0; }
+
+    const tx = steps[p.idx] * SW, ty = -p.idx * SH;
+    if (p.state === 'fall' || p.state === 'out') {
+      p.px += p.facing * 60 * dt; p.fallV += 22 * dt; p.py += p.fallV * 30 * dt;
+    } else {
+      const k = Math.min(1, dt * 26);
+      p.px += (tx - p.px) * k; p.py += (ty - p.py) * k;
+      const c = reduced ? 1 : Math.min(1, dt * 8);
+      p.camX += (p.px - p.camX) * c; p.camY += (p.py - p.camY) * c;
+    }
+    p.hop = Math.max(0, p.hop - dt * 7);
+    p.shake *= 0.85;
+    p.fillEl.style.transform = `scaleX(${p.gauge})`;
+    p.gaugeEl.classList.toggle('low', p.gauge < 0.3);
+  }
+
+  function draw(p) {
+    const { ctx, W, H } = p;
+    if (!W || !H) return;
+    const alt = Math.max(0, -p.camY / SH);
+    const [top, bot] = skyAt(alt);
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, rgb(top)); g.addColorStop(1, rgb(bot));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+    const starA = Math.max(0, Math.min(1, (alt - 220) / 300));
+    if (starA > 0) {
+      ctx.fillStyle = '#fff7ec';
+      for (const s of stars) {
+        const yy = ((s.y * H + alt * 0.6) % H + H) % H;
+        ctx.globalAlpha = starA * (0.5 + 0.5 * Math.sin(time * 2 + s.t));
+        ctx.beginPath(); ctx.arc(s.x * W, yy, s.r, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    const baseY = H * 0.6;
+    const ox = W / 2 - p.camX + (Math.random() - .5) * p.shake;
+    const oy = baseY - p.camY + (Math.random() - .5) * p.shake;
+
+    ctx.fillStyle = 'rgba(255,247,236,.5)';
+    for (const c of clouds) {
+      const cy = baseY - (c.alt - alt) * SH * 0.5;
+      if (cy < -80 || cy > H + 80) continue;
+      const cx = ((((c.x + c.v * time * 0.02) % 1.4) + 1.4) % 1.4 - 0.2) * W;
+      const s = c.s * 30;
+      ctx.beginPath();
+      ctx.arc(cx, cy, s, 0, Math.PI * 2); ctx.arc(cx + s * 1.1, cy + s * .2, s * .8, 0, Math.PI * 2);
+      ctx.arc(cx - s * 1.1, cy + s * .25, s * .7, 0, Math.PI * 2); ctx.fill();
+    }
+
+    const groundY = oy + SH;
+    if (groundY < H + 10) {
+      ctx.fillStyle = '#3b2f5c'; ctx.fillRect(0, groundY, W, H - groundY + 10);
+      ctx.fillStyle = '#4c3e74'; ctx.fillRect(0, groundY, W, 6);
+    }
+
+    const from = Math.max(0, p.idx - 14), to = Math.min(steps.length - 1, p.idx + 34);
+    for (let i = to; i >= from; i--) {
+      const x = ox + steps[i] * SW - SW / 2, y = oy - i * SH;
+      if (y < -40 || y > H + 40 || x < -SW || x > W + SW) continue;
+      const ms = i > 0 && i % 50 === 0;
+      ctx.fillStyle = ms ? '#b5452a' : '#2a2148';
+      rr(ctx, x + 2, y + 6, SW - 4, SH - 4, 5); ctx.fill();
+      ctx.fillStyle = ms ? '#ffb38a' : (i <= p.idx ? '#efe4d3' : '#fff7ec');
+      rr(ctx, x + 2, y, SW - 4, 10, 4); ctx.fill();
+      if (ms) {
+        ctx.strokeStyle = '#fff7ec'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(x + SW - 12, y); ctx.lineTo(x + SW - 12, y - 30); ctx.stroke();
+        ctx.fillStyle = '#ff7a45';
+        ctx.beginPath(); ctx.moveTo(x + SW - 12, y - 30); ctx.lineTo(x + SW + 10, y - 24); ctx.lineTo(x + SW - 12, y - 18); ctx.fill();
+        ctx.fillStyle = '#fff7ec'; ctx.font = '13px Jua, sans-serif'; ctx.textAlign = 'right';
+        ctx.fillText(i + '층', x + SW - 16, y - 18);
+      }
+      if (items[i] && !p.picked.has(i)) drawItem(ctx, items[i], x + SW / 2, y - 16 + Math.sin(time * 4 + i) * 3);
+    }
+    const cx = ox + p.px, cy = oy + p.py - Math.sin(p.hop * Math.PI) * 10;
+    climber(p, cx, cy);
+    if (p.shield) {
+      ctx.strokeStyle = ITEMS.shield.color; ctx.lineWidth = 3; ctx.globalAlpha = .7 + .3 * Math.sin(time * 6);
+      ctx.beginPath(); ctx.arc(cx, cy - 26, 30, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+    }
+    if (p.fx.freeze > 0) {   // climber sealed in an ice block
+      ctx.save();
+      ctx.fillStyle = 'rgba(139,227,255,.45)'; ctx.strokeStyle = 'rgba(230,250,255,.9)'; ctx.lineWidth = 2;
+      rr(ctx, cx - 20, cy - 62, 40, 64, 8); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - 12, cy - 54); ctx.lineTo(cx - 4, cy - 40); ctx.stroke();
+      ctx.restore();
+    }
+    if (p.fx.fog > 0) {
+      const a = Math.min(1, p.fx.fog * 2);
+      const fg = ctx.createRadialGradient(cx, cy - 20, 40, cx, cy - 20, 95);
+      fg.addColorStop(0, 'rgba(40,38,58,0)'); fg.addColorStop(1, `rgba(40,38,58,${0.97 * a})`);
+      ctx.fillStyle = fg; ctx.fillRect(0, 0, W, H);
+    }
+    // incoming attack: 3-2-1 above the climber, soonest first
+    let label = '', col = '#fff7ec', frac = 0;
+    if (p.pending.length) {
+      const a = p.pending.reduce((m, x) => (x.left < m.left ? x : m));
+      const n = Math.ceil(a.left); frac = a.left - (n - 1);
+      label = `${ITEMS[a.t].name} ${n}`; col = ITEMS[a.t].color;
+    } else if (p.fx.freeze > 0) { label = `멈춤 ${Math.ceil(p.fx.freeze)}`; col = ITEMS.freeze.color; }
+    if (label) {
+      ctx.save(); ctx.textAlign = 'center';
+      ctx.font = `${Math.round(22 + frac * 14)}px Jua, sans-serif`;
+      ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(27,21,48,.75)'; ctx.fillStyle = col;
+      ctx.strokeText(label, cx, cy - 70); ctx.fillText(label, cx, cy - 70);
+      if (p.pending.length) {
+        const hint = p.shield ? `방패로 막기 (${p.slot.useHint})` : '방패 없음';
+        ctx.font = '14px Jua, sans-serif'; ctx.lineWidth = 4; ctx.fillStyle = p.shield ? ITEMS.shield.color : '#fff7ec';
+        ctx.strokeText(hint, cx, cy - 96 - frac * 6); ctx.fillText(hint, cx, cy - 96 - frac * 6);
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawItem(ctx, key, x, y) {
+    const it = ITEMS[key];
+    ctx.fillStyle = 'rgba(27,21,48,.35)';
+    ctx.beginPath(); ctx.arc(x, y + 2, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = it.color;
+    ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1b1530'; ctx.strokeStyle = '#1b1530'; ctx.lineWidth = 2.5;
+    if (key === 'heal') { ctx.fillRect(x - 2, y - 7, 4, 14); ctx.fillRect(x - 7, y - 2, 14, 4); }
+    else if (key === 'shield') {
+      ctx.beginPath(); ctx.moveTo(x, y - 7); ctx.lineTo(x + 6, y - 4); ctx.lineTo(x + 5, y + 3); ctx.lineTo(x, y + 7); ctx.lineTo(x - 5, y + 3); ctx.lineTo(x - 6, y - 4); ctx.closePath(); ctx.fill();
+    } else if (key === 'fog') {
+      ctx.beginPath(); ctx.arc(x - 4, y + 1, 4, 0, Math.PI * 2); ctx.arc(x + 1, y - 2, 5, 0, Math.PI * 2); ctx.arc(x + 5, y + 2, 3.5, 0, Math.PI * 2); ctx.fill();
+    } else if (key === 'freeze') {
+      ctx.beginPath();
+      for (let a = 0; a < 3; a++) { const r = a * Math.PI / 3; ctx.moveTo(x - Math.cos(r) * 7, y - Math.sin(r) * 7); ctx.lineTo(x + Math.cos(r) * 7, y + Math.sin(r) * 7); }
+      ctx.stroke();
+    } else if (key === 'heavy') {
+      ctx.beginPath(); ctx.moveTo(x - 7, y + 6); ctx.lineTo(x - 4, y - 3); ctx.lineTo(x + 4, y - 3); ctx.lineTo(x + 7, y + 6); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y - 5, 2.5, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  function climber(p, x, y) {
+    const { ctx } = p, f = p.facing;
+    ctx.save(); ctx.translate(x, y);
+    if (p.state === 'fall' || p.state === 'out') ctx.rotate(f * Math.min(1.2, p.fallV * 0.08));
+    const wave = Math.sin(time * 14) * 3;
+    ctx.fillStyle = '#ff7a45';
+    ctx.beginPath(); ctx.moveTo(-f * 4, -24); ctx.lineTo(-f * 22, -26 + wave); ctx.lineTo(-f * 20, -18 + wave); ctx.lineTo(-f * 4, -18); ctx.fill();
+    ctx.fillStyle = '#1b1530';
+    const st = p.hop > 0 ? 3 : 0;
+    rr(ctx, -7 + st * f, -9, 5, 9, 2); ctx.fill();
+    rr(ctx, 2 - st * f, -9, 5, 9, 2); ctx.fill();
+    ctx.fillStyle = p.slot.color;
+    rr(ctx, -11, -32, 22, 25, 10); ctx.fill();
+    ctx.fillStyle = '#ff7a45'; rr(ctx, -11, -24, 22, 5, 2); ctx.fill();
+    ctx.fillStyle = '#fff7ec';
+    ctx.beginPath(); ctx.arc(f * 4, -38, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#1b1530';
+    ctx.beginPath(); ctx.arc(f * 8, -39, 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#5b4bb7';
+    ctx.beginPath(); ctx.arc(f * 4, -40, 9.5, Math.PI, 0); ctx.fill();
+    ctx.beginPath(); ctx.arc(f * 2, -50, 3, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function boot() {
+    syncToggles();
+    newCourse(randSeed(), false);
+    $('itemList').innerHTML = '';
+    for (const it of Object.values(ITEMS)) {
+      const s = document.createElement('span'); s.style.setProperty('--ic', it.color); s.textContent = `${it.name}: ${it.desc}`;
+      $('itemList').appendChild(s);
+    }
+    renderLobby();
+    requestAnimationFrame(t => { last = t; frame(t); });
+    (async () => {
+      // inside claude.ai use its room; anywhere else (or when it is unavailable) fall back to peer-to-peer
+      try { online.room = window.claude && window.claude.use ? await window.claude.use('room') : null; } catch (e) { online.room = null; }
+      if (!online.room) online.room = peerjsRoom();
+      online.ready = true;
+      if (phase === 'lobby') renderLobby();
+    })();
+  }
+  window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot();
+})();
+</script>
+
+</body>
+</html>
