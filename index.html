@@ -61,7 +61,10 @@ body {
 .fx { font-size: 11px; font-weight: 700; border-radius: 8px; padding: 3px 7px; background: var(--ic); color: var(--ink); }
 .fx.warn { background: var(--ink); color: var(--ic); box-shadow: inset 0 0 0 2px var(--ic); }
 .toast { position: absolute; left: 8px; right: 8px; top: 26%; text-align: center; font-family: var(--display); font-size: clamp(16px, 4vmin, 24px); color: var(--paper); text-shadow: 0 2px 0 rgba(0,0,0,.45), 0 0 10px rgba(0,0,0,.4); pointer-events: none; transition: opacity .3s; }
-.lctl { position: absolute; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: 1fr .8fr 1fr; gap: 8px; }
+.lctl { position: absolute; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.lane.touch { touch-action: none; -webkit-touch-callout: none; }
+.zones { position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(to right, transparent calc(33.333% - 1px), rgba(255,247,236,.16) calc(33.333% - 1px) 33.333%, transparent 33.333% calc(66.666% - 1px), rgba(255,247,236,.16) calc(66.666% - 1px) 66.666%, transparent 66.666%); }
 .lbtn {
   font-family: var(--display); font-size: clamp(14px, 3.6vmin, 21px); color: var(--paper); white-space: nowrap;
   border: 0; border-radius: 16px; padding: 18px 4px 15px; cursor: pointer; touch-action: none;
@@ -178,7 +181,7 @@ body {
 
     <div id="paneLocal" style="display:grid;gap:14px">
       <div class="slots" id="slots"></div>
-      <p class="note">왼쪽 조작은 방향 바꾸기, 오른쪽 조작은 오르기입니다. 브라우저는 여러 마우스를 하나의 커서로 합치기 때문에 마우스 플레이어는 1명입니다.</p>
+      <p class="note">왼쪽 조작은 방향 바꾸기, 오른쪽 조작은 오르기입니다. 휴대폰에서는 화면 왼쪽, 가운데(방패), 오른쪽을 터치합니다. 브라우저는 여러 마우스를 하나의 커서로 합치기 때문에 마우스 플레이어는 1명입니다.</p>
       <button class="go" id="btnStart" type="button">시작</button>
     </div>
 
@@ -231,7 +234,7 @@ body {
     { name: '1P', ctl: 'A / D, 방패 S', color: '#3fc1b0', keys: { KeyA: true, KeyD: false }, use: ['KeyS', 'KeyW'], useHint: 'S', tone: 0 },
     { name: '2P', ctl: '← / →, 방패 ↑', color: '#ffcc4d', keys: { ArrowLeft: true, ArrowRight: false }, use: ['ArrowUp', 'ArrowDown'], useHint: '↑', tone: 3 },
     { name: '3P', ctl: '마우스 왼쪽 / 오른쪽, 방패 휠', color: '#ff6b9a', mouse: true, useHint: '휠', tone: 5 },
-    { name: '4P', ctl: '화면 버튼 터치', color: '#8fd16a', touch: true, useHint: '버튼', tone: 7 },
+    { name: '4P', ctl: '화면 왼쪽 / 가운데 / 오른쪽 터치', color: '#8fd16a', touch: true, useHint: '가운데', tone: 7 },
   ];
   const ONLINE_COLORS = ['#3fc1b0', '#ffcc4d', '#ff6b9a', '#8fd16a', '#7fb4ff', '#ffa94d', '#c792ff', '#f0e6d6'];
   const ITEMS = {
@@ -379,7 +382,7 @@ body {
           <div class="fxs irow"></div>
         </div>
         <div class="toast"></div>
-        ${def.touch ? `<div class="lctl"><button class="lbtn t" type="button">방향 바꾸기</button><button class="lbtn s" type="button">방패</button><button class="lbtn c" type="button">오르기</button></div>` : ''}
+        ${def.touch ? `<div class="zones"></div><div class="lctl"><button class="lbtn t" type="button">방향 바꾸기</button><button class="lbtn s" type="button">방패</button><button class="lbtn c" type="button">오르기</button></div>` : ''}
         <div class="lres" hidden></div>`;
       el.querySelector('.chip').textContent = def.name;
       el.querySelector('.ctl').textContent = def.ctl;
@@ -390,8 +393,17 @@ body {
         resEl: el.querySelector('.lres'), fxEl: el.querySelector('.fxs'), toastEl: el.querySelector('.toast'),
         rivalsEl: el.querySelector('.rivals'), shieldBtn: el.querySelector('.lbtn.s') };
       if (def.touch) {
+        // on a touch screen the whole lane is the controller: left third turns, middle third uses the shield, right third climbs
+        el.classList.add('touch');
         const [bt, bs, bc] = el.querySelectorAll('.lbtn');
-        const bind = (b, fn) => b.addEventListener('pointerdown', e => { e.preventDefault(); lastTouch = performance.now(); flash(b); fn(); });
+        el.addEventListener('pointerdown', e => {
+          if (e.pointerType === 'mouse') return;
+          e.preventDefault(); lastTouch = performance.now();
+          const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
+          if (x < 1 / 3) { flash(bt); act(p, true); } else if (x < 2 / 3) { flash(bs); useShield(p); } else { flash(bc); act(p, false); }
+        });
+        // a desktop mouse can still click the three buttons
+        const bind = (b, fn) => b.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') return; e.preventDefault(); e.stopPropagation(); flash(b); fn(); });
         bind(bt, () => act(p, true)); bind(bc, () => act(p, false)); bind(bs, () => useShield(p));
       }
       return p;
@@ -798,7 +810,7 @@ body {
     // attacks thrown before we arrived are history, not incoming
     for (const q of online.peers) { const a = q.presence && q.presence.atk; if (a && a.r === go.r) online.lastAtk[q.peer] = +a.k || 0; }
     const c = myColorIdx();
-    buildLanes([{ name: nick || '나', ctl: '버튼, 또는 A / D, 방패 S', color: ONLINE_COLORS[c], tone: c, touch: true, useHint: '방패 버튼' }]);
+    buildLanes([{ name: nick || '나', ctl: '화면 왼쪽 / 가운데 / 오른쪽 터치', color: ONLINE_COLORS[c], tone: c, touch: true, useHint: '가운데' }]);
     online.me = players[0]; online.me.online = true;
     const others = online.peers.filter(q => !q.sameTab).length;
     newCourse(go.seed, others > 0);
