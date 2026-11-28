@@ -61,24 +61,33 @@ body {
 .fx { font-size: 11px; font-weight: 700; border-radius: 8px; padding: 3px 7px; background: var(--ic); color: var(--ink); }
 .fx.warn { background: var(--ink); color: var(--ic); box-shadow: inset 0 0 0 2px var(--ic); }
 .toast { position: absolute; left: 8px; right: 8px; top: 26%; text-align: center; font-family: var(--display); font-size: clamp(16px, 4vmin, 24px); color: var(--paper); text-shadow: 0 2px 0 rgba(0,0,0,.45), 0 0 10px rgba(0,0,0,.4); pointer-events: none; transition: opacity .3s; }
-.lctl { position: absolute; left: 10px; right: 10px; bottom: 10px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.lane.touch { touch-action: none; -webkit-touch-callout: none; }
-.zones { position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(to right, transparent calc(33.333% - 1px), rgba(255,247,236,.16) calc(33.333% - 1px) 33.333%, transparent 33.333% calc(66.666% - 1px), rgba(255,247,236,.16) calc(66.666% - 1px) 66.666%, transparent 66.666%); }
-.lbtn {
-  font-family: var(--display); font-size: clamp(14px, 3.6vmin, 21px); color: var(--paper); white-space: nowrap;
-  border: 0; border-radius: 16px; padding: 18px 4px 15px; cursor: pointer; touch-action: none;
-  box-shadow: 0 5px 0 rgba(0,0,0,.35);
+.lane.touch { touch-action: none; -webkit-touch-callout: none; cursor: pointer; }
+/* the screen itself is the controller: three full-height columns, each a button */
+.zones { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); pointer-events: none; }
+.z {
+  --zc: 255,247,236;
+  display: flex; align-items: flex-end; justify-content: center;
+  padding: 0 6px calc(env(safe-area-inset-bottom, 0px) + 14px);
+  background: linear-gradient(to bottom, rgba(var(--zc), 0) 35%, rgba(var(--zc), .16) 75%, rgba(var(--zc), .34));
+  box-shadow: inset 1px 0 0 rgba(255,247,236,.18);
+  transition: background-color .12s;
 }
-.lbtn.t { background: var(--violet); }
-.lbtn.c { background: var(--ember-deep); }
-.lbtn.s { background: #3a4a6e; color: rgba(255,247,236,.6); }
-.lbtn.s.has { background: var(--shield); color: var(--ink); }
-.lbtn.s.urgent { animation: pulse .5s infinite alternate; }
-@keyframes pulse { to { transform: scale(1.06); } }
-@media (prefers-reduced-motion: reduce) { .lbtn.s.urgent { animation: none; outline: 3px solid var(--paper); } }
-.lbtn.pressed { transform: translateY(4px); box-shadow: 0 1px 0 rgba(0,0,0,.35); }
-.lbtn:focus-visible { outline: 3px solid var(--paper); outline-offset: 2px; }
+.z:first-child { box-shadow: none; }
+.z.t { --zc: 91,75,183; }
+.z.s { --zc: 58,74,110; }
+.z.c { --zc: 214,80,42; }
+.z span {
+  font-family: var(--display); font-size: clamp(18px, 5vmin, 26px); color: var(--paper); white-space: nowrap;
+  background: rgba(var(--zc), .85); border-radius: 14px; padding: 10px 14px 7px; box-shadow: 0 4px 0 rgba(0,0,0,.3);
+}
+.z.s span { color: rgba(255,247,236,.65); }
+.z.s.has { --zc: 127,180,255; }
+.z.s.has span { color: var(--ink); }
+.z.s.urgent span { animation: pulse .5s infinite alternate; }
+@keyframes pulse { to { transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .z.s.urgent span { animation: none; outline: 3px solid var(--paper); } }
+.z.pressed { background-color: rgba(var(--zc), .38); }
+.z.pressed span { transform: translateY(3px); box-shadow: 0 1px 0 rgba(0,0,0,.3); }
 .lres { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(27,21,48,.55); text-align: center; pointer-events: none; }
 .lres div { font-family: var(--display); font-size: clamp(22px, 5vmin, 34px); line-height: 1.3; }
 .lres small { display: block; font-family: var(--body); font-size: 13px; color: var(--muted); }
@@ -382,7 +391,7 @@ body {
           <div class="fxs irow"></div>
         </div>
         <div class="toast"></div>
-        ${def.touch ? `<div class="zones"></div><div class="lctl"><button class="lbtn t" type="button">방향 바꾸기</button><button class="lbtn s" type="button">방패</button><button class="lbtn c" type="button">오르기</button></div>` : ''}
+        ${def.touch ? `<div class="zones" aria-hidden="true"><div class="z t"><span>방향 바꾸기</span></div><div class="z s"><span>방패</span></div><div class="z c"><span>오르기</span></div></div>` : ''}
         <div class="lres" hidden></div>`;
       el.querySelector('.chip').textContent = def.name;
       el.querySelector('.ctl').textContent = def.ctl;
@@ -391,20 +400,18 @@ body {
       const p = { slot: def, el, cv, ctx: cv.getContext('2d'), W: 0, H: 0,
         scoreEl: el.querySelector('.lscore'), gaugeEl: el.querySelector('.gauge'), fillEl: el.querySelector('.gauge i'),
         resEl: el.querySelector('.lres'), fxEl: el.querySelector('.fxs'), toastEl: el.querySelector('.toast'),
-        rivalsEl: el.querySelector('.rivals'), shieldBtn: el.querySelector('.lbtn.s') };
+        rivalsEl: el.querySelector('.rivals'), shieldBtn: el.querySelector('.z.s') };
       if (def.touch) {
         // on a touch screen the whole lane is the controller: left third turns, middle third uses the shield, right third climbs
         el.classList.add('touch');
-        const [bt, bs, bc] = el.querySelectorAll('.lbtn');
+        const [zt, zs, zc] = el.querySelectorAll('.z');
         el.addEventListener('pointerdown', e => {
-          if (e.pointerType === 'mouse') return;
-          e.preventDefault(); lastTouch = performance.now();
+          // a mouse uses the columns only online (one player per screen); locally the mouse belongs to 3P
+          if (e.pointerType === 'mouse' && (mode !== 'online' || e.button !== 0)) return;
+          e.preventDefault(); if (e.pointerType !== 'mouse') lastTouch = performance.now();
           const r = el.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
-          if (x < 1 / 3) { flash(bt); act(p, true); } else if (x < 2 / 3) { flash(bs); useShield(p); } else { flash(bc); act(p, false); }
+          if (x < 1 / 3) { flash(zt); act(p, true); } else if (x < 2 / 3) { flash(zs); useShield(p); } else { flash(zc); act(p, false); }
         });
-        // a desktop mouse can still click the three buttons
-        const bind = (b, fn) => b.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') return; e.preventDefault(); e.stopPropagation(); flash(b); fn(); });
-        bind(bt, () => act(p, true)); bind(bc, () => act(p, false)); bind(bs, () => useShield(p));
       }
       return p;
     });
@@ -943,7 +950,7 @@ body {
 
   // ---------- input ----------
   let lastTouch = -1e9;
-  function flash(b) { b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 90); }
+  function flash(b) { b.classList.add('pressed'); setTimeout(() => b.classList.remove('pressed'), 140); }
   const playing = () => phase === 'play' || phase === 'count';
   addEventListener('keydown', e => {
     if (!playing() || e.repeat || e.target.closest('input')) return;
@@ -964,7 +971,7 @@ body {
   addEventListener('touchstart', () => { lastTouch = performance.now(); }, { passive: true });
   addEventListener('mousedown', e => {
     if (!playing() || performance.now() - lastTouch < 800) return;   // ignore mouse events emulated from touch
-    if (e.target.closest('.overlay, .topbar, .lbtn')) return;
+    if (e.target.closest('.overlay, .topbar') || (mode === 'online' && e.button === 0 && e.target.closest('.lane.touch'))) return;
     const p = mousePlayer(); if (!p) return;
     if (e.button === 0) { e.preventDefault(); act(p, true); }
     else if (e.button === 2) { e.preventDefault(); act(p, false); }
