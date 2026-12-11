@@ -93,6 +93,8 @@ body {
 
 .topbar { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 8px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; z-index: 2; }
 .topbar button { background: var(--glass); color: var(--paper); border: 0; border-radius: 10px; padding: 5px 10px; font-family: var(--body); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.timer { font-family: var(--display); font-size: 18px; background: var(--glass); padding: 3px 12px 1px; border-radius: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timer.low { background: var(--ember-deep); }
 
 .overlay {
   position: fixed; inset: 0; display: flex; overflow-y: auto; z-index: 3;
@@ -164,6 +166,7 @@ body {
 
 <div class="arena" id="arena"></div>
 <div class="topbar">
+  <span class="timer" id="timer" hidden>60초</span>
   <button id="btnMusic" type="button">음악 켬</button>
   <button id="btnSound" type="button">소리 켬</button>
   <button id="btnQuit" type="button" hidden>끝내기</button>
@@ -173,9 +176,11 @@ body {
 <div class="overlay" id="lobby">
   <div class="card">
     <h1>하늘 계단</h1>
-    <p>좌우로 꺾이는 같은 계단을 함께 오릅니다. 다음 칸이 보는 방향에 있으면 <b>오르기</b>, 반대쪽이면 <b>방향 바꾸기</b>. 헛디디면 바로 아래에 있는 계단이나 바닥으로 떨어지고, 체력이 다 닳으면 그 자리에 주저앉습니다. 잠시 뒤 그곳에서 일어나 다시 달립니다. 시간 제한은 없고, <b>끝내기</b>를 누르면 가장 높이 오른 기록으로 순위를 정합니다.</p>
+    <p>좌우로 꺾이는 같은 계단을 함께 오릅니다. 다음 칸이 보는 방향에 있으면 <b>오르기</b>, 반대쪽이면 <b>방향 바꾸기</b>. 헛디디면 바로 아래에 있는 계단이나 바닥으로 떨어지고, 체력이 다 닳으면 그 자리에 주저앉습니다. 잠시 뒤 그곳에서 일어나 다시 달립니다. 제한 시간이 다 되거나 <b>끝내기</b>를 누르면 판이 끝나고, 가장 높이 오른 기록으로 순위를 정합니다. <b>무제한</b>을 고르면 끝내기를 누를 때까지 달립니다.</p>
     <div class="items" id="itemList"></div>
     <p class="note" id="itemNote">공격 아이템을 밟으면 상대 모두에게 3초 카운트다운이 시작됩니다. 그 안에 방패를 쓰면 막습니다.</p>
+    <div class="seg-label">제한 시간</div>
+    <div class="seg" id="timeSeg"></div>
     <div class="seg-label">모드</div>
     <div class="seg" id="itemSeg"></div>
     <div class="tabs">
@@ -218,6 +223,7 @@ body {
   <div class="card">
     <h2 id="resTitle">결과</h2>
     <ol class="rank" id="rank"></ol>
+    <p class="note" id="autoNext"></p>
     <button class="go" id="btnAgain" type="button">지금 다시 하기</button>
     <button class="sub" id="btnLobby" type="button">처음 화면으로</button>
   </div>
@@ -231,6 +237,7 @@ body {
   const SW = 52, SH = 28;          // step width / rise in px
   const M_PER_STEP = 0.18;         // a stair riser is about 18 cm
   const WARN = 3;                  // seconds between an attack landing and taking effect
+  const LIMITS = [30, 60, 90, 0];  // round length in seconds; 0 = no limit, the round runs until someone presses 끝내기
   const DOWN = 1.3, GETUP = 0.4;   // seconds spent on the floor after a fall, the last part of it getting up
 
   const SLOTS = [
@@ -256,6 +263,7 @@ body {
   if (!Array.isArray(enabled) || enabled.length !== 4) enabled = [true, true, true, false];
   enabled = enabled.map(Boolean);
   let soundOn = load('sfx', true) !== false, musicOn = load('bgm', true) !== false;
+  let limit = load('limit', 60); if (!LIMITS.includes(limit)) limit = 60;
   let itemMode = load('items', true) !== false;   // true: 아이템전, false: 노템전
   let nick = String(load('nick', '') || '').slice(0, 8);
   const getBest = () => { const v = load('best', 0); return typeof v === 'number' ? v : 0; };
@@ -367,7 +375,7 @@ body {
   // ---------- game state ----------
   let mode = 'local';            // 'local' | 'online'
   let phase = 'lobby';           // 'lobby' | 'count' | 'play' | 'end'
-  let players = [], clock = 0;
+  let players = [], roundLimit = 60, roundEndAt = 0, roundLeft = 0, clock = 0;   // roundLimit 0: no time limit
   let countTimer = null, endTimer = null;
 
   function buildLanes(defs) {
@@ -559,10 +567,11 @@ body {
   }
 
   // ---------- round flow ----------
-  function runCountdown() {
-    clearTimeout(endTimer); clearInterval(countTimer);
-    clock = 0;
+  function runCountdown(len) {   // len: seconds this round runs for us, 0 for no limit
+    clearTimeout(endTimer); clearInterval(countTimer); cancelAuto();
+    roundLimit = len; roundLeft = len; clock = 0;
     $('lobby').hidden = true; $('results').hidden = true; $('btnQuit').hidden = false;
+    $('timer').hidden = !len; $('timer').textContent = Math.ceil(len) + '초'; $('timer').classList.remove('low');
     quitArmed = 0; $('btnQuit').textContent = '끝내기';
     startMusic();
     phase = 'count';
@@ -574,14 +583,17 @@ body {
       $('countdown').textContent = '출발!'; blip(880, .2, 'sine');
       setTimeout(() => { if (phase === 'play') $('countdown').hidden = true; }, 500);
       phase = 'play'; clock = 0;
+      roundEndAt = performance.now() + len * 1000;   // wall clock, so a backgrounded tab still ends on time
       players.forEach(p => { p.state = 'play'; });
-      if (mode === 'online' && roundEndedByPeer()) endRound();   // the round we joined was ended during our 3-2-1
+      if (mode === 'online' && roundEndedByPeer()) endRound(endedEarlyByPeer());   // the round we joined was ended during our 3-2-1
     }, 700);
   }
-  // There is no time limit: a round runs until someone presses 끝내기. Online, that ends it for the whole room.
-  function endRound() {
+  // A round ends when its time is up, or early when someone presses 끝내기 (the only way out of a round with no limit).
+  // Online, the first phone to end it ends it for the whole room. early: ended by the button, not by the clock.
+  let endedEarly = false;
+  function endRound(early) {
     if (phase !== 'play') return;
-    phase = 'end';
+    phase = 'end'; roundLeft = 0; endedEarly = !!early;
     $('countdown').textContent = '끝!'; $('countdown').hidden = false;
     setTimeout(() => { $('countdown').hidden = true; }, 900);
     blip(660, .3, 'sine', .08);
@@ -589,9 +601,9 @@ body {
       if (p.state === 'fall') p.idx = Math.max(0, p.land);   // caught in mid-air: count the step they were about to land on
       p.state = 'end'; p.fall = null; p.pending = []; renderShield(p);
       p.scoreEl.textContent = p.idx;
-      showLaneResult(p, p.best > p.idx ? `최고 ${p.best}층` : '끝');
+      showLaneResult(p, !early ? '시간 종료' : p.best > p.idx ? `최고 ${p.best}층` : '끝');
     }
-    if (mode === 'online' && online.me) setP({ idx: online.me.idx, bst: online.me.best, st: 'end', rt: Math.round(online.me.bestAt * 1000) });
+    if (mode === 'online' && online.me) setP({ idx: online.me.idx, bst: online.me.best, st: 'end', ee: early ? 1 : null, rt: Math.round(online.me.bestAt * 1000) });
     clearTimeout(endTimer);
     endTimer = setTimeout(showResults, mode === 'online' ? 1500 : 900);
   }
@@ -631,19 +643,42 @@ body {
     });
     addRow('', '#efe4d3', '최고', newBest ? '새 기록' : '이 기기 기록', `${getBest()}층`);
     $('btnLobby').textContent = mode === 'online' ? '대기실로' : '처음 화면으로';
-    $('results').hidden = false; $('btnQuit').hidden = true;
+    $('results').hidden = false; $('btnQuit').hidden = true; $('timer').hidden = true;
     $('btnAgain').focus();
+    if (!endedEarly) scheduleAuto();   // a round stopped with 끝내기 waits for a button instead
+  }
+  // After a round that ran its full time, the next one starts by itself. Online, phones fire in peer order
+  // 1.5 s apart, so the first one's start reaches the rest before their own timers go off and the room stays together.
+  const AUTO_NEXT = 8;
+  let autoTimer = null;
+  function cancelAuto() { clearInterval(autoTimer); autoTimer = null; $('autoNext').textContent = ''; }
+  function scheduleAuto() {
+    cancelAuto();
+    let rank = 0;
+    if (mode === 'online') {
+      const labels = online.peers.map(q => q.peer).sort(), mine = online.peers.find(q => q.sameTab);
+      rank = Math.max(0, mine ? labels.indexOf(mine.peer) : 0);
+    }
+    const t0 = performance.now(), shown = AUTO_NEXT * 1000, fireAt = shown + rank * 1500;
+    const tick = () => {
+      const el = performance.now() - t0, s = Math.ceil((shown - el) / 1000);
+      $('autoNext').textContent = s > 0 ? `다음 판이 ${s}초 뒤 자동으로 시작돼요` : '곧 시작돼요';
+      if (el < fireAt) return;
+      cancelAuto();
+      if (mode === 'online') { if (online.nr) startOnline(online.lim, online.items); else toLobby(); } else startLocal();
+    };
+    tick(); autoTimer = setInterval(tick, 250);
   }
   function startLocal() {
     mode = 'local';
     buildLanes(SLOTS.filter((s, i) => enabled[i]));
     newCourse(randSeed(), players.length > 1, itemMode);
     players.forEach(resetPlayer);
-    runCountdown();
+    runCountdown(limit);
   }
   function toLobby() {
-    clearTimeout(endTimer); clearInterval(countTimer);
-    phase = 'lobby'; $('countdown').hidden = true; stopMusic();
+    clearTimeout(endTimer); clearInterval(countTimer); cancelAuto();
+    phase = 'lobby'; $('countdown').hidden = true; $('timer').hidden = true; stopMusic();
     $('results').hidden = true; $('lobby').hidden = false; $('btnQuit').hidden = true;
     players = []; $('arena').innerHTML = '';
     if (mode === 'online') { online.round = null; online.me = null; setP({ rd: null, st: null, atk: null }); }
@@ -661,7 +696,7 @@ body {
       { url: 'wss://broker.emqx.io:8084/mqtt' },
       { url: 'wss://broker.hivemq.com:8884/mqtt' },
     ];
-    const ROOT = 'sky-stairs-yb/v2/';   // v2: rounds without a time limit; older pages keep to their own rooms
+    const ROOT = 'sky-stairs-yb/v2/';   // v2: rounds can run without a time limit and end for the whole room at once; older pages keep to their own rooms
     const connectAny = async (myId, willTopic) => {
       for (const b of BROKERS) {
         try {
@@ -812,10 +847,10 @@ body {
       const go = pr.go;
       if (go && typeof go.r === 'string' && !online.seen.has(go.r)) {
         online.seen.add(go.r);
-        if (justJoined()) continue;   // a newcomer joins through the running-round path below
+        if (justJoined()) continue;   // a newcomer joins through the running-round path below, with the real time left
         const fresh = Math.abs(Date.now() - (+go.at || 0)) < 8000;
         const idle = phase === 'lobby' && lobbyTab === 'online' || (mode === 'online' && phase === 'end');
-        if (fresh && idle && Number.isFinite(go.seed)) beginOnline({ r: go.r.slice(0, 24), seed: go.seed | 0, it: go.it !== false });
+        if (fresh && idle && LIMITS.includes(go.lim) && Number.isFinite(go.seed)) beginOnline({ r: go.r.slice(0, 24), seed: go.seed | 0, lim: go.lim, it: go.it !== false });
       }
       // someone threw an attack at the room
       const me = online.me, atk = pr.atk;
@@ -824,46 +859,50 @@ body {
         if (k > (online.lastAtk[q.peer] || 0)) { online.lastAtk[q.peer] = k; incoming(me, atk.t, cleanName(pr.n)); }
       }
     }
-    if (phase === 'play' && mode === 'online' && roundEndedByPeer()) endRound();   // someone pressed 끝내기
+    if (phase === 'play' && mode === 'online' && roundEndedByPeer()) endRound(endedEarlyByPeer());   // someone's time ran out, or someone pressed 끝내기
     if (phase === 'lobby' && justJoined()) {
       const run = runningRound();
-      if (run) { online.joinedAt = -1e9; joinRunning(run); }
+      if (joinable(run)) { online.joinedAt = -1e9; joinRunning(run); }
     }
     if (phase === 'lobby') renderMembers();
     renderRivals();
   }
   const justJoined = () => performance.now() - (online.joinedAt || -1e9) < 4000;
-  // someone in my round has pressed 끝내기 (everyone who ends a round says so in their presence)
-  function roundEndedByPeer() {
-    return !!online.round && online.peers.some(q => !q.sameTab && q.presence && q.presence.rd === online.round && q.presence.st === 'end');
-  }
-  // a round someone else is still playing, and nobody has ended: its id, course and mode
+  // someone in my round has ended it (everyone whose round ends says so in their presence, with ee set when it was ended by the button)
+  const endersOfMyRound = () => online.round ? online.peers.filter(q => !q.sameTab && q.presence && q.presence.rd === online.round && q.presence.st === 'end') : [];
+  function roundEndedByPeer() { return endersOfMyRound().length > 0; }
+  function endedEarlyByPeer() { return endersOfMyRound().some(q => q.presence.ee); }
+  // a round someone else is still playing and nobody has ended: its id, course, length, mode and the most time anyone has left
   function runningRound() {
     const ended = new Set();
     for (const q of online.peers) { const pr = q.presence || {}; if (!q.sameTab && pr.st === 'end' && typeof pr.rd === 'string') ended.add(pr.rd); }
     const sorted = [...online.peers].sort((a, b) => (a.peer < b.peer ? -1 : 1));
+    let run = null;
     for (const q of sorted) {
       const pr = q.presence || {};
       if (q.sameTab || typeof pr.rd !== 'string' || !pr.rd || (pr.st !== 'play' && pr.st !== 'out') || pr.rd === online.round || ended.has(pr.rd)) continue;
-      if (!Number.isFinite(pr.sd)) continue;
-      return { r: pr.rd.slice(0, 24), seed: pr.sd | 0, it: pr.it !== false };
+      if (!Number.isFinite(pr.sd) || !LIMITS.includes(pr.lim)) continue;
+      if (pr.lim === 0) { if (!run) run = { r: pr.rd.slice(0, 24), seed: pr.sd | 0, lim: 0, it: pr.it !== false, left: Infinity }; continue; }
+      if (!(pr.left > 0)) continue;
+      if (!run || pr.left > run.left) run = { r: pr.rd.slice(0, 24), seed: pr.sd | 0, lim: pr.lim, it: pr.it !== false, left: Math.min(pr.left, pr.lim) };
     }
-    return null;
+    return run;
   }
+  const joinable = run => !!run && run.left >= 6;   // not worth joining a timed round for its last few seconds
   function joinRunning(run) {
     online.seen.add(run.r);
-    beginOnline({ r: run.r, seed: run.seed, it: run.it });
+    beginOnline({ r: run.r, seed: run.seed, lim: run.lim, it: run.it, left: run.lim ? Math.max(1, run.left - 2.1) : 0 });   // 2.1 s = our own 3-2-1
   }
-  function startOnline(it) {
+  function startOnline(lim, it) {
     if (!online.nr) return;
-    const go = { r: Math.random().toString(36).slice(2, 10), seed: randSeed(), it: typeof it === 'boolean' ? it : itemMode, at: Date.now() };
+    const go = { r: Math.random().toString(36).slice(2, 10), seed: randSeed(), lim: LIMITS.includes(lim) ? lim : limit, it: typeof it === 'boolean' ? it : itemMode, at: Date.now() };
     online.seen.add(go.r);
     setP({ go });
     beginOnline(go);
   }
   function beginOnline(go) {
     clearTimeout(endTimer);
-    mode = 'online'; online.round = go.r; online.items = go.it !== false; online.lastAtk = {}; online.atkCount = 0;
+    mode = 'online'; online.round = go.r; online.lim = go.lim; online.items = go.it !== false; online.lastAtk = {}; online.atkCount = 0; online.leftSent = -1;
     // attacks thrown before we arrived are history, not incoming
     for (const q of online.peers) { const a = q.presence && q.presence.atk; if (a && a.r === go.r) online.lastAtk[q.peer] = +a.k || 0; }
     const c = myColorIdx();
@@ -872,9 +911,10 @@ body {
     const others = online.peers.filter(q => !q.sameTab).length;
     newCourse(go.seed, others > 0, go.it !== false);
     resetPlayer(online.me);
-    setP({ n: nick, c, rd: go.r, sd: go.seed, it: go.it !== false, idx: 0, st: 'play', rt: 0, atk: null });
+    const len = go.lim ? (go.left || go.lim) : 0;
+    setP({ n: nick, c, rd: go.r, sd: go.seed, lim: go.lim, it: go.it !== false, left: len ? Math.ceil(len) + 2 : null, idx: 0, st: 'play', ee: null, rt: 0, atk: null });
     renderRivals();
-    runCountdown();
+    runCountdown(len);
   }
   function renderRivals() {
     const me = online.me;
@@ -900,6 +940,14 @@ body {
   // ---------- lobby ----------
   let lobbyTab = 'local';
   function renderLobby() {
+    // time limit
+    const seg = $('timeSeg'); seg.innerHTML = '';
+    LIMITS.forEach(s => {
+      const b = document.createElement('button'); b.type = 'button'; b.id = 'lim' + s;
+      b.textContent = s ? s + '초' : '무제한'; b.setAttribute('aria-pressed', String(s === limit));
+      b.addEventListener('click', () => { limit = s; save('limit', s); renderLobby(); $('lim' + s).focus(); });
+      seg.appendChild(b);
+    });
     // item mode
     const iseg = $('itemSeg'); iseg.innerHTML = '';
     [[true, '아이템전', 'modeItems'], [false, '노템전', 'modeNoItems']].forEach(([v, label, id]) => {
@@ -937,7 +985,7 @@ body {
       if (document.activeElement !== $('inNick')) $('inNick').value = nick;
       $('roomCode').textContent = online.code.toUpperCase();
       $('btnShare').hidden = !online.room.p2p;   // inside claude.ai the page address is not shareable this way
-      $('roomNote').textContent = '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다. 모드는 시작 버튼을 누른 사람의 설정을 따르고, 누구든 끝내기를 누르면 모두의 판이 끝납니다.';
+      $('roomNote').textContent = '친구도 이 페이지를 열고 같은 코드로 들어오면 됩니다. 제한 시간과 모드는 시작 버튼을 누른 사람의 설정을 따르고, 누구든 끝내기를 누르면 모두의 판이 끝납니다.';
       renderMembers();
     }
   }
@@ -951,15 +999,15 @@ body {
       const li = document.createElement('li'); li.style.setProperty('--rc', ONLINE_COLORS[i % 8]);
       const dot = document.createElement('i'), s = document.createElement('span'), em = document.createElement('em');
       s.textContent = q.sameTab ? `${nick || '나'} (나)` : cleanName(pr.n);
-      const playing = pr.rd && (pr.st === 'play' || pr.st === 'out');   // a round runs until someone ends it
+      const playing = pr.rd && (pr.st === 'play' || pr.st === 'out') && (pr.lim === 0 || pr.left > 0);   // a round runs until its time is up or someone ends it
       if (playing && !q.sameTab) busy = true;
       em.textContent = playing ? '게임 중' : '대기';
       li.append(dot, s, em); ul.appendChild(li);
     });
     const run = busy ? runningRound() : null;
-    if (run) {
+    if (joinable(run)) {
       $('btnOnlineStart').disabled = false;
-      $('btnOnlineStart').textContent = '진행 중인 판에 참가';
+      $('btnOnlineStart').textContent = run.lim ? `진행 중인 판에 참가 (${Math.ceil(run.left)}초 남음)` : '진행 중인 판에 참가';
     } else {
       $('btnOnlineStart').disabled = busy;
       $('btnOnlineStart').textContent = busy ? '곧 끝나요. 다음 판을 기다려 주세요' : `모두 함께 시작 (${sorted.length}명)`;
@@ -967,7 +1015,7 @@ body {
   }
   function onlineStartClick() {
     const run = runningRound();
-    if (run) joinRunning(run); else startOnline();
+    if (joinable(run)) joinRunning(run); else startOnline(limit);
   }
 
   // ---------- input ----------
@@ -1010,9 +1058,9 @@ body {
   addEventListener('contextmenu', e => { if (phase !== 'lobby') e.preventDefault(); });
 
   $('btnStart').addEventListener('click', startLocal);
-  $('btnAgain').addEventListener('click', () => { if (mode === 'online') { if (online.nr) startOnline(online.items); else toLobby(); } else startLocal(); });
+  $('btnAgain').addEventListener('click', () => { if (mode === 'online') { if (online.nr) startOnline(online.lim, online.items); else toLobby(); } else startLocal(); });
   $('btnLobby').addEventListener('click', toLobby);
-  // 끝내기 ends the round and shows the ranking. It takes a second press, so a stray tap cannot end a long climb.
+  // 끝내기 ends the round early and shows the ranking. It takes a second press, so a stray tap cannot end a long climb.
   let quitArmed = 0, quitTimer = null;
   $('btnQuit').addEventListener('click', () => {
     if (phase !== 'play') { toLobby(); return; }
@@ -1023,7 +1071,7 @@ body {
       return;
     }
     quitArmed = 0; $('btnQuit').textContent = '끝내기';
-    endRound();
+    endRound(true);
   });
   $('tabLocal').addEventListener('click', () => { lobbyTab = 'local'; renderLobby(); });
   $('tabOnline').addEventListener('click', () => { lobbyTab = 'online'; renderLobby(); });
@@ -1081,7 +1129,17 @@ body {
   let last = performance.now(), time = 0;
   function frame(now) {
     const dt = Math.min((now - last) / 1000, 0.05); last = now; time += dt;
-    if (phase === 'play') clock += dt;
+    if (phase === 'play') {
+      clock += dt;
+      if (roundLimit) {
+        roundLeft = Math.max(0, (roundEndAt - now) / 1000);
+        $('timer').textContent = Math.ceil(roundLeft) + '초';
+        $('timer').classList.toggle('low', roundLeft <= 10);
+        // tell the room how long this round still runs, so latecomers can join it
+        if (mode === 'online' && Math.ceil(roundLeft) !== online.leftSent) { online.leftSent = Math.ceil(roundLeft); setP({ left: online.leftSent }); }
+        if (roundLeft <= 0) endRound(false);
+      }
+    }
     for (const p of players) { update(p, dt); draw(p, dt); }
     requestAnimationFrame(frame);
   }
